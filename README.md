@@ -12,16 +12,6 @@ Les principaux sujets proposés pour le hackathon sont disponibles sur la page o
 
 [Quantum Defense Hackathon — Challenges](https://hackathons-artefactadoptai.agorize.com/fr/challenges/hackathon-quantique-defense/pages/challenge?lang=en)
 
-Les quatre grands challenges proposés concernent :
-
-* **French Army** — Use case in support of land operations
-* **French Navy** — Use case in support of naval and submarine operations
-* **French Air and Space Force** — Use case in support of air and space operations
-* **Joint Forces** — Projects covering a need or application common to several branches of the military
-
-Les thématiques proposées couvrent notamment l'optimisation logistique, la cryptographie post-quantique, la détection multi-capteurs, l'optimisation de routes sous contraintes, l'exploitation massive de données, l'extraction de signaux faibles, les simulations scientifiques, la navigation hybride et l'optimisation de systèmes complexes.
-
-> **Important :** les informations officielles et les règles du hackathon sont celles publiées par les organisateurs sur la plateforme du hackathon. Ce repository sert uniquement à organiser notre travail d'équipe.
 
 
 ---
