@@ -388,7 +388,9 @@ Puis créer le commit :
 ```bash
 git commit -m "feat: ajout du chargement des données"
 ```
-
+```bash
+git commit -m "feat: ajout du chargement des données" -m "Récupération asynchrone depuis l'API avec gestion des erreurs."
+```
 Un commit est simplement un point enregistré dans l'historique du projet.
 
 ---
