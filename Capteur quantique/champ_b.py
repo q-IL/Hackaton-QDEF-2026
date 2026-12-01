@@ -24,7 +24,8 @@ def generer_champ_b(
     La bosse gaussienne est centrée dans la fenêtre et son écart-type
     vaut 12 % de sa durée. Le bruit est gaussien blanc par échantillon.
     Les valeurs par défaut sont des entrées arbitraires de test sur banc.
-    freq_perturbation est celle du moteur à la vitesse d'utilisation
+    Dans les essais avec bruit moteur, `frequence_perturbation_hz` désigne
+    la fréquence de sa contribution sinusoïdale au champ.
     """
     if isinstance(longueur, bool) or not isinstance(longueur, int) or longueur < 0:
         raise ValueError("longueur doit être un entier positif ou nul")
