@@ -101,8 +101,8 @@ def sauvegarder(serie, terrain, p, dossier="sorties", nom="scenario", avec_carte
     os.makedirs(dossier, exist_ok=True)
     base = os.path.join(dossier, nom)
     chemins = [base + "_serie.csv", base + "_verite.csv", base + "_params.json"]
-    serie.to_csv(chemins[0], index=False, float_format="%.6g")
-    terrain.to_csv(chemins[1], index=False, float_format="%.6g")
+    serie.to_csv(chemins[0], index=False, float_format="%.10g")
+    terrain.to_csv(chemins[1], index=False, float_format="%.10g")
     with open(chemins[2], "w", encoding="utf-8") as f:
         json.dump(p, f, ensure_ascii=False, indent=2)
     if avec_carte:
