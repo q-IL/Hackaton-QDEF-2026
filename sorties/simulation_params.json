@@ -1,0 +1,37 @@
+{
+  "F_nT": 47000.0,
+  "inclinaison_deg": 62.0,
+  "declinaison_deg": 1.5,
+  "zone": [
+    0,
+    10,
+    0,
+    10
+  ],
+  "n_mines": 4,
+  "types_mines": [
+    "M15",
+    "M16",
+    "M19"
+  ],
+  "n_debris": 3,
+  "disposition": "aleatoire",
+  "espacement_min": 1.0,
+  "facteur_Q": 1.0,
+  "h": 0.5,
+  "v": 1.0,
+  "fs": 250.0,
+  "espacement": 0.5,
+  "direction": "NS",
+  "duree_demi_tour": 5.0,
+  "debord": 0.0,
+  "seed": 3,
+  "B0_nT": [
+    577.599,
+    22057.602,
+    -41498.537
+  ],
+  "version": "0.1",
+  "date": "2026-12-02T18:41:57",
+  "n_mesures": 52521
+}
