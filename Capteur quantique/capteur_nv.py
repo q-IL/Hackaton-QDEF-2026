@@ -11,10 +11,10 @@ Exemple avec le répertoire Champ_mag du projet sur le chemin d’import Python 
     from champ_par_ligne import REGLAGES, champ_par_ligne
     from capteur_nv import estimer_bz
 
-    lignes = champ_par_ligne(REGLAGES, pt=False)
+    scenario = champ_par_ligne(REGLAGES, pt=False)
     # Fond vertical signé pour les réglages géomagnétiques par défaut du scénario.
     b0z_nt = float(b0_vecteur()[2] * 1e9)
-    bz_nt = estimer_bz(lignes, "Relais", {"b_ref_nt": b0z_nt}, N_nv=1_000_000)
+    bz_nt = estimer_bz(scenario, "Relais", {"b_ref_nt": b0z_nt}, N_nv=1_000_000)
 
 """
 
@@ -23,13 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import sys
 
-dossier_champ_mag = Path(__file__).resolve().parent / "Champ_mag"
-sys.path.insert(0, str(dossier_champ_mag))
-
-from champ_par_ligne import REGLAGES, champ_par_ligne
-from champ import b0_vecteur
 
 # Constantes physiques (fréquences ordinaires, puis angulaires).
 D_HZ = 2.87e9
@@ -250,16 +244,25 @@ def fluorescence_alignee(nom, b_nt, fs, N_nv, rng, *, bruit_comptage=True,
 
 
 axes_nv = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]) / np.sqrt(3)
+# Dans le repère du scénario, l’axe utile est +z et le premier axe minoritaire
+# se projette vers +x. Les trois axes minoritaires font 120° en azimut.
+_azimuts_nv = 2 * np.pi * np.arange(3) / 3
+_axes_nv_xyz = np.vstack((
+    [0., 0., 1.],
+    np.column_stack((np.sqrt(8/9) * np.cos(_azimuts_nv),
+                     np.sqrt(8/9) * np.sin(_azimuts_nv), np.full(3, -1/3))),
+))
 
 
 def fluorescence_imparfaite(nom, B_vect, fs, N_nv, taux_imperfection, rng, *,
                             graine_orientation=2026, bruit_comptage=True,
-                            fenetres_s=None, fond_minoritaire=None):
-    """Somme des fluorescences des quatre classes. N_nv compte les centres alignés.
-    Prends en compte qu'une partie des NV auront un axe différent de [111] et sont répartis aléatoirement 
-    entre les trois autres familles."""
-    # Fournir (Bx, By, Bz) en nT
-    # à chaque instant, dans le repère cristallin ci-dessus, champ de fond inclus.
+                            fenetres_s=None, fond_minoritaire=None, temps_s=None,
+                            tirs=None, calibration=None, axes=axes_nv, reference_vect_nt=None):
+    """Somme les photons des quatre familles de NV dans le repère de B_vect.
+
+    N_nv compte les centres alignés et taux_imperfection rapporte les autres
+    centres à l’effectif total. La calibration fournie est celle des N_nv alignés.
+    """
     champ = np.asarray(B_vect, dtype=float)
     if champ.ndim != 2 or champ.shape[1] != 3 or len(champ) < 2 or not np.isfinite(champ).all():
         raise ValueError("B_vect doit contenir au moins deux vecteurs finis de trois composantes.")
@@ -272,23 +275,27 @@ def fluorescence_imparfaite(nom, B_vect, fs, N_nv, taux_imperfection, rng, *,
     orientations = np.random.default_rng(graine_orientation)
     autres = orientations.multinomial(n_hors_axe, [1/3, 1/3, 1/3])
     effectifs = np.r_[N_nv, autres]
-    tirs = calendrier(nom)
+    if tirs is None:
+        tirs = calendrier(nom)
+    if calibration is None:
+        calibration = calibration_optique(tirs, N_nv)
+    if reference_vect_nt is None:
+        reference_vect_nt = b_ref_nt * axes[0]
     ds = tirs.interrogations_s
-    _, fen, debut = dates_lectures(len(champ), fs, tirs.departs_s, fenetres_s, tirs.fenetre_s)
-    vis = visibilite(ds, tirs.retournement_s)
+    _, fen, debut = dates_lectures(len(champ), fs, tirs.departs_s, fenetres_s,
+                                 tirs.fenetre_s, temps_s=temps_s)
     mu = np.zeros_like(debut)
     if fond_minoritaire is not None and (not np.isfinite(fond_minoritaire) or fond_minoritaire < 0):
         raise ValueError("Le fond minoritaire doit être positif ou nul (photons par NV et par tir).")
-    # Champ de référence supposé parallèle à [111]. Chaque famille est accordée
-    # à sa projection du champ de référence. Un fond constant simule les familles non adressées.
-    for k, (axe, effectif) in enumerate(zip(axes_nv, effectifs)):
+    # Chaque famille est accordée à sa projection du champ de référence.
+    for k, (axe, effectif) in enumerate(zip(axes, effectifs)):
         if k and fond_minoritaire is not None:
             mu += effectif * fond_minoritaire
             continue
         if effectif:
-            primitive = integrale_champ(champ @ axe, fs, b_ref_nt * (axes_nv[0] @ axe))
-            phase = phase_champ(primitive, debut, ds, tirs.retournement_s)
-            mu += effectif * lecture(phase, vis)[1]
+            primitive = integrale_champ(champ @ axe, fs, reference_vect_nt @ axe, temps_s=temps_s)
+            phase = phase_champ(primitive, debut, ds, tirs.retournement_s, calibration.gamma)
+            mu += (effectif / N_nv) * calibration.lire(phase, tirs.groupes)[1]
     photons = rng.poisson(mu) if bruit_comptage else mu.copy()
     return dict(t=fen, mu=mu, photons=photons, effectifs=effectifs)
 
@@ -564,6 +571,7 @@ PARAMETRES = {
     "fractions_relais": fractions_relais,
     "tolerance_stabilite_nt": tolerance_stabilite_nt,
     "avec_comptage": avec_comptage,
+    "proportion_imparfaits": None,
 }
 
 
@@ -579,15 +587,18 @@ def _parametres_capteur(parametres):
         if "ZEEMAN_HZ_NT" in parametres and "GAMMA" not in parametres:
             p["GAMMA"] = 2 * np.pi * p["ZEEMAN_HZ_NT"]
         return p
-    if len(parametres) != len(PARAMETRES):
-        raise ValueError("La liste doit contenir toutes les valeurs dans l’ordre de PARAMETRES.")
-    return dict(zip(PARAMETRES, parametres))
+    if len(parametres) not in (len(PARAMETRES) - 1, len(PARAMETRES)):
+        raise ValueError("Fournir les valeurs dans l’ordre de PARAMETRES, avec ou sans la dernière.")
+    return {**PARAMETRES, **dict(zip(PARAMETRES, parametres))}
 
 
-def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None) -> list[float]:
+def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
+               reference_vect_nt=None) -> list[float]:
     """Renvoie le Bz absolu reconstruit en nT, dans l’ordre des lignes et des fenêtres.
 
-    lignes est la sortie de champ_par_ligne, ou [une_ligne] pour une seule ligne.
+    lignes accepte le triplet (lignes, carte, positions_mines) de champ_par_ligne,
+    sa liste de lignes seule, ou [une_ligne]. Seules les mesures horodatées
+    alimentent le capteur. Le champ B_nT inclut déjà la contribution du sol.
     Chaque mesure fournit t_s (s) et B_nT (Bx, By, Bz en nT, moteur déjà inclus).
     L’axe NV sélectionné est supposé parallèle à +z. L’estimateur linéaire du
     notebook est valable pour de petites phases autour de b_ref_nt, qui doit
@@ -602,12 +613,29 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None) -> list[fl
     Une fenêtre complète produit une valeur. Une ligne plus courte que budget_s
     en produit zéro. Le résultat concatène les valeurs sans interpoler entre lignes.
     Avec avec_comptage=True, rng peut être une graine ou un générateur NumPy.
+    proportion_imparfaits=None sélectionne le modèle aligné. Une fraction
+    dans [0, 1[ sélectionne fluorescence_imparfaite. N_nv désigne toujours
+    les centres alignés. Si fourni, reference_vect_nt donne (Bx, By, Bz) de
+    référence en nT et sa composante z remplace b_ref_nt.
     """
+    # Le deuxième élément identifie la carte et distingue le triplet de trois lignes de vol.
+    if isinstance(lignes, tuple) and len(lignes) == 3 and hasattr(lignes[1], "B_nT"):
+        lignes = lignes[0]
     if methode not in ("Ramsey", "Relais"):
         raise ValueError('methode doit valoir "Ramsey" ou "Relais".')
     p = _parametres_capteur(parametres)
     fs = p["cadence_hz"]
     reference = p["b_ref_nt"]
+    if reference_vect_nt is None:
+        reference_vect_nt = np.array([0., 0., reference])
+    else:
+        reference_vect_nt = np.asarray(reference_vect_nt, dtype=float)
+        if reference_vect_nt.shape != (3,) or not np.isfinite(reference_vect_nt).all():
+            raise ValueError("reference_vect_nt doit contenir trois composantes finies en nT.")
+        reference = reference_vect_nt[2]
+    proportion = p["proportion_imparfaits"]
+    if proportion is not None and not 0 <= proportion < 1:
+        raise ValueError("proportion_imparfaits doit appartenir à [0, 1[ ou valoir None.")
     if not np.isfinite([fs, reference, p["GAMMA"], p["theta_rad"]]).all() or fs <= 0:
         raise ValueError("Vérifier la cadence, le champ de référence, GAMMA et theta_rad.")
     tirs = calendrier(methode, fenetre_s=p["budget_s"], tau_s=p["tau_s"],
@@ -634,10 +662,29 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None) -> list[fl
         nb = int(np.floor((temps[-1] + 1e-12 - tirs.fenetre_s) / periode)) + 1
         if nb <= 0:
             continue
-        bz = np.array([m.B_nT[2] for m in ligne], dtype=float)
-        acquisition = simuler(bz, fs, tirs, cal, generateur, reference_nt=reference,
-                              bruit_comptage=p["avec_comptage"], temps_s=temps,
-                              fenetres_s=np.arange(nb) * periode)
-        # estimer() restitue le résidu axial. Rétablir la référence donne le Bz absolu.
-        resultat.extend((reference + estimer(acquisition["photons"], tirs, cal)).tolist())
+        fenetres = np.arange(nb) * periode
+        if proportion is None:
+            bz = np.array([m.B_nT[2] for m in ligne], dtype=float)
+            acquisition = simuler(bz, fs, tirs, cal, generateur, reference_nt=reference,
+                                  bruit_comptage=p["avec_comptage"], temps_s=temps,
+                                  fenetres_s=fenetres)
+            residu = estimer(acquisition["photons"], tirs, cal)
+        else:
+            champ = np.array([m.B_nT for m in ligne], dtype=float)
+            acquisition = fluorescence_imparfaite(
+                methode, champ, fs, N_nv, proportion, generateur,
+                bruit_comptage=p["avec_comptage"], fenetres_s=fenetres, temps_s=temps,
+                tirs=tirs, calibration=cal, axes=_axes_nv_xyz, reference_vect_nt=reference_vect_nt,
+            )
+            # Au point de fonctionnement, toutes les familles ajoutent du fond.
+            # La pente verticale des trois familles minoritaires vaut -1/3 par NV.
+            hors_axe = int(acquisition["effectifs"][1:].sum())
+            _, fond, _, pente = coefficients_dc(tirs, cal)
+            facteur_pente = (3 * N_nv - hors_axe) / (3 * N_nv)
+            if not facteur_pente:
+                raise ValueError("Les contributions NV annulent la sensibilité linéaire en Bz.")
+            residu = (acquisition["photons"] - fond * (1 + hors_axe / N_nv)) @ poids_dc(
+                pente * facteur_pente
+            )
+        resultat.extend((reference + residu).tolist())
     return resultat
