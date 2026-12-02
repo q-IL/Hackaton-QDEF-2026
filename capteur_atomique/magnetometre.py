@@ -1,0 +1,168 @@
+"""Magnétomètre atomique au césium en balayage continu."""
+
+import argparse
+import cmath
+import csv
+from dataclasses import dataclass
+import math
+from pathlib import Path
+from random import Random
+
+
+GAMMA_HZ_NT = 3.5
+CHARGE_E_C = 1.602176634e-19
+PHOTOCOURANT_A = 5.05e-6
+CONTRASTE = 0.01
+
+
+@dataclass(frozen=True)
+class Reglages:
+    tau_s: float = 0.001
+    reference_nt: float = 50_000.0
+    demi_largeur_hz: float = 10.0
+    kp_hz_rad: float = 3.0
+    ki_hz_rad_s: float = 600.0
+    limite_hz: float = 100.0
+    grenaille: bool = True
+    graine: int = 0
+
+    def __post_init__(self):
+        positifs = (self.tau_s, self.reference_nt, self.demi_largeur_hz, self.limite_hz)
+        if any(not math.isfinite(v) or v <= 0 for v in positifs):
+            raise ValueError("Tau, référence, demi-largeur et limite doivent être finis et positifs")
+        if any(not math.isfinite(v) or v < 0 for v in (self.kp_hz_rad, self.ki_hz_rad_s)):
+            raise ValueError("Les gains PI doivent être finis et positifs ou nuls")
+        if self.limite_hz >= GAMMA_HZ_NT * self.reference_nt:
+            raise ValueError("La limite de correction doit conserver une RF strictement positive")
+
+
+def _reponse_atomique(etat, relaxation, desaccord_hz, duree):
+    """Renvoie l'état final et la moyenne complexe sur une fenêtre."""
+    taux = complex(relaxation, math.tau * desaccord_hz)
+    equilibre = relaxation / taux
+    z = taux * duree
+    decroissance = cmath.exp(-z)
+    # Développement de (1 - exp(-z)) / z pour les fenêtres très courtes.
+    moyenne_exp = 1 - z / 2 + z*z / 6 if abs(z) < 1e-5 else (1 - decroissance) / z
+    ecart = etat - equilibre
+    return equilibre + ecart * decroissance, equilibre + ecart * moyenne_exp
+
+
+def simuler(normes_nt, reglages=Reglages()):
+    """Mesure une séquence de normes dans son ordre d'acquisition."""
+    r = reglages
+    rng = Random(r.graine)
+    relaxation = math.tau * r.demi_largeur_hz
+    amplitude = PHOTOCOURANT_A * CONTRASTE
+    sigma = math.sqrt(2 * CHARGE_E_C * PHOTOCOURANT_A / r.tau_s)
+    etat = 1 + 0j  # Capteur initialement verrouillé sur le champ de référence.
+    correction = integrale = 0.0
+    mesures = []
+    for pixel, norme in enumerate(normes_nt, start=1):
+        try:
+            valeur = float(norme)
+        except (ValueError, TypeError):
+            raise ValueError(f"Pixel {pixel} : B_nT doit être numérique") from None
+        if not math.isfinite(valeur) or valeur < 0:
+            raise ValueError(f"Pixel {pixel} : B_nT doit être une norme finie et positive ou nulle")
+        mesures.append(r.reference_nt + correction / GAMMA_HZ_NT)
+        desaccord = correction + GAMMA_HZ_NT * (r.reference_nt - valeur)
+        etat, moyenne = _reponse_atomique(etat, relaxation, desaccord, r.tau_s)
+        x, y = amplitude * moyenne.real, amplitude * moyenne.imag
+        if r.grenaille:
+            x += rng.gauss(0, sigma)
+            y += rng.gauss(0, sigma)
+        phase = math.atan2(y, x)
+        proportionnel = r.kp_hz_rad * phase
+        increment = r.ki_hz_rad_s * phase * r.tau_s
+        candidate = proportionnel + integrale + increment
+        # Intégration conditionnelle si la commande sature.
+        if not (candidate > r.limite_hz and increment > 0
+                or candidate < -r.limite_hz and increment < 0):
+            integrale += increment
+        correction = max(-r.limite_hz, min(r.limite_hz, candidate))
+    if not mesures:
+        raise ValueError("La carte doit contenir au moins un pixel")
+    return mesures
+
+
+def _ordre_acquisition(colonnes, pixels):
+    if "x" not in colonnes and "y" not in colonnes:
+        return list(range(len(pixels)))
+    if not {"x", "y"}.issubset(colonnes):
+        raise ValueError("Une carte 2D doit contenir les deux colonnes x et y")
+    ix, iy = colonnes.index("x"), colonnes.index("y")
+    lignes = {}
+    positions = set()
+    for i, pixel in enumerate(pixels):
+        x, y = float(pixel[ix]), float(pixel[iy])
+        if not math.isfinite(x) or not math.isfinite(y) or (x, y) in positions:
+            raise ValueError("Les coordonnées x,y doivent être finies et uniques")
+        positions.add((x, y))
+        lignes.setdefault(y, []).append((x, i))
+    return [
+        i
+        for numero, y in enumerate(sorted(lignes))
+        for _, i in sorted(lignes[y], reverse=bool(numero % 2))
+    ]
+
+
+def simuler_csv(entree, sortie, reglages=Reglages()):
+    """Balaye la carte et écrit les mesures dans l'ordre des lignes d'entrée."""
+    entree, sortie = Path(entree), Path(sortie)
+    if entree.resolve() == sortie.resolve() or (sortie.exists() and entree.samefile(sortie)):
+        raise ValueError("Utiliser un autre fichier pour la sortie")
+    with entree.open(newline="", encoding="utf-8-sig") as fichier:
+        lecteur = csv.reader(fichier)
+        colonnes = next(lecteur, [])
+        if colonnes.count("B_nT") != 1:
+            raise ValueError("Le CSV doit contenir une colonne B_nT avec la norme déjà calculée")
+        pixels = [ligne for ligne in lecteur if ligne]
+    if any(len(pixel) != len(colonnes) for pixel in pixels):
+        raise ValueError("Chaque ligne doit avoir le même nombre de colonnes que l'en-tête")
+    indice = colonnes.index("B_nT")
+    ordre = _ordre_acquisition(colonnes, pixels)
+    mesures = simuler((pixels[i][indice] for i in ordre), reglages)
+    for i, mesure in zip(ordre, mesures):
+        pixels[i][indice] = mesure
+    with sortie.open("w", newline="", encoding="utf-8") as fichier:
+        auteur = csv.writer(fichier)
+        auteur.writerow(colonnes)
+        auteur.writerows(pixels)
+
+
+def ajouter_options_capteur(parser):
+    parser.add_argument("--tau-ms", type=float, default=1.0, help="Intégration par pixel (défaut : 1 ms)")
+    parser.add_argument("--reference-nt", type=float, default=50_000.0)
+    parser.add_argument("--demi-largeur-hz", type=float, default=10.0)
+    parser.add_argument("--kp", type=float, default=3.0, help="Gain proportionnel en Hz/rad")
+    parser.add_argument("--ki", type=float, default=600.0, help="Gain intégral en Hz/(rad·s)")
+    parser.add_argument("--limite-hz", type=float, default=100.0, help="Correction RF maximale")
+
+
+def reglages_cli(args, *, grenaille=True, graine=0):
+    return Reglages(
+        tau_s=args.tau_ms / 1000, reference_nt=args.reference_nt,
+        demi_largeur_hz=args.demi_largeur_hz, kp_hz_rad=args.kp,
+        ki_hz_rad_s=args.ki, limite_hz=args.limite_hz, grenaille=grenaille,
+        graine=graine,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--entree", required=True, help="Carte CSV contenant B_nT")
+    parser.add_argument("--sortie", required=True, help="Carte CSV mesurée")
+    ajouter_options_capteur(parser)
+    parser.add_argument("--sans-grenaille", action="store_true")
+    parser.add_argument("--graine", type=int, default=0)
+    args = parser.parse_args()
+    try:
+        reglages = reglages_cli(args, grenaille=not args.sans_grenaille, graine=args.graine)
+        simuler_csv(args.entree, args.sortie, reglages)
+    except (OSError, ValueError, csv.Error) as erreur:
+        parser.error(str(erreur))
+
+
+if __name__ == "__main__":
+    main()
