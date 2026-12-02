@@ -80,7 +80,10 @@ def test_terrain_reproductible_et_coherent():
     assert (t1["z"] <= 0).all()
     xy = t1[["x", "y"]].to_numpy()
     d = np.linalg.norm(xy[:, None] - xy[None], axis=2) + np.eye(len(xy)) * 99
-    assert d.min() >= 1.0                                   # espacement respecté
+    assert d.min() >= 0.2                                   # espacement des débris respecté
+    xy_m = t1.loc[t1["mine"], ["x", "y"]].to_numpy()
+    d_m = np.linalg.norm(xy_m[:, None] - xy_m[None], axis=2) + np.eye(len(xy_m)) * 99
+    assert d_m.min() >= 1.0                                 # espacement entre mines respecté
     pos, mom = tableaux(t1)
     assert pos.shape == mom.shape == (13, 3)
 
@@ -91,3 +94,60 @@ def test_sans_remanent_moment_aligne_sur_B0():
     _, mom = tableaux(t)
     cos = (mom @ B0) / (np.linalg.norm(mom, axis=1) * np.linalg.norm(B0))
     assert np.allclose(cos, 1)
+
+
+
+def test_familles_de_debris():
+    B0 = b0_vecteur()
+    t = generer_terrain(B0, zone=(0, 20, 0, 20), n_mines=4, n_debris=400, seed=1)
+    debris = t[~t["mine"]]
+    assert len(debris) == 400 and set(debris["type"]) <= {"eclat", "debris_moyen", "gros_debris"}
+    parts = debris["type"].value_counts(normalize=True)
+    assert abs(parts["eclat"] - 0.70) < 0.06 and abs(parts["gros_debris"] - 0.05) < 0.04
+    for famille, (mmin, mmax) in [("eclat", (1e-4, 1e-2)), ("debris_moyen", (1e-2, 0.1)),
+                                  ("gros_debris", (0.1, 1.0))]:
+        m = debris.loc[debris["type"] == famille, "moment_induit"]
+        assert m.min() >= mmin and m.max() <= mmax
+    # Les éclats ont un rémanent plus fort que les mines (Q plus grand en moyenne)
+    assert debris.loc[debris["type"] == "eclat", "Q"].mean() > t.loc[t["mine"], "Q"].mean()
+
+
+def test_proportions_personnalisees():
+    B0 = b0_vecteur()
+    t = generer_terrain(B0, n_mines=0, n_debris=50, seed=2, proportions_debris={"gros_debris": 1.0})
+    assert (t["type"] == "gros_debris").all()
+
+
+def test_debris_regroupes_autour_des_impacts():
+    B0 = b0_vecteur()
+    reglages = dict(zone=(0, 20, 0, 20), n_mines=0, n_debris=150, seed=5)
+    uniforme = generer_terrain(B0, **reglages)
+    groupe = generer_terrain(B0, **reglages, regroupement_debris=True, n_impacts=3, rayon_impact=1.0)
+    # Regroupés : chaque débris a ses voisins beaucoup plus près qu'en répartition uniforme
+    def distance_au_5e_voisin(t):
+        xy = t[["x", "y"]].to_numpy()
+        d = np.sort(np.linalg.norm(xy[:, None] - xy[None], axis=2), axis=1)
+        return d[:, 5].mean()
+    assert distance_au_5e_voisin(groupe) < 0.5 * distance_au_5e_voisin(uniforme)
+
+
+def test_profondeur_jusqu_au_dessus_et_centre_magnetique():
+    B0 = b0_vecteur()
+    t = generer_terrain(B0, zone=(0, 20, 0, 20), n_mines=30, n_debris=60, seed=4)
+    # Le dipôle est au centre magnétique : profondeur (dessus) + centre × hauteur
+    for _, o in t.iterrows():
+        attendu = o.profondeur + {"M15": 0.5 * 0.150, "M19": 0.25 * 0.094, "M16": 0.5 * 0.199,
+                                  "eclat": 0.0, "debris_moyen": 0.025, "gros_debris": 0.075}[o.type]
+        assert np.isclose(o.profondeur_centre, attendu) and np.isclose(o.z, -attendu)
+    # Une M15 dont le dessus est à 10 cm a son dipôle à 17,5 cm
+    m15 = t[t["type"] == "M15"].iloc[0]
+    assert np.isclose(m15.profondeur_centre - m15.profondeur, 0.075)
+
+
+def test_m19_metal_minimal():
+    # La vraie M19 (métal minimal) a un moment 100 à 1000 fois plus petit que l'objet de Lee & Lee
+    B0 = b0_vecteur()
+    t = generer_terrain(B0, zone=(0, 30, 0, 30), n_mines=60, types_mines=("M19",), seed=3)
+    assert t["moment_induit"].between(0.0005, 0.005).all()
+    t_test = generer_terrain(B0, n_mines=3, types_mines=("M19_test",), seed=3)
+    assert np.allclose(t_test["moment_induit"], 0.48)

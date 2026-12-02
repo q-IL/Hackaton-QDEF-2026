@@ -34,7 +34,7 @@ def test_serpentin_eo_et_debord():
 
 def test_scenario_une_mine_pic_au_sud():
     # Une seule mine, sans rémanent : le pic doit être un peu au sud de la mine (inclinaison).
-    serie, terrain, p = generer_scenario(zone=[0, 4, 0, 8], n_mines=1, types_mines=["M19"],
+    serie, terrain, p = generer_scenario(zone=[0, 4, 0, 8], n_mines=1, types_mines=["M19_test"],
                                          facteur_Q=0.0, seed=2, h=1.0, espacement=0.1)
     m = terrain.iloc[0]
     pres = serie[np.abs(serie["x"] - m.x) < 0.05]
