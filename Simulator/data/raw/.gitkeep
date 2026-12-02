@@ -1,0 +1,2 @@
+# Place raw external datasets here (USGS CSVs, SPH MagNIMBUS/MagDrone, PDFs).
+# Everything in this directory except .gitkeep is gitignored.

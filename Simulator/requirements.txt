@@ -1,0 +1,6 @@
+numpy>=1.26
+scipy>=1.11
+# Optional dependencies:
+# ppigrf>=2.0       # IGRF-14 geomagnetic field model (falls back to analytical F/I/D if absent)
+# matplotlib>=3.8   # Plotting scripts in src/viz/
+# pytest>=8.0       # Test runner (tests also run with stdlib unittest)

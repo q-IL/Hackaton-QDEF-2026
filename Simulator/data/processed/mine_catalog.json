@@ -1,0 +1,268 @@
+{
+  "schema_version": "1.0",
+  "units": {
+    "moment": "A*m^2",
+    "depth": "m",
+    "distance": "m",
+    "magnetic_field": "nT"
+  },
+  "dipole_law": "B_dip(r) = 100 * (3 * (m.r) * r / r^5 - m / r^3), r >= 1e-3 m",
+  "targets": {
+    "at_mine_tm62m": {
+      "category": "at_mine_tm62m",
+      "display_name": "Metallic AT mine (TM-62M)",
+      "is_mine": true,
+      "moment_range_am2": [
+        0.55,
+        1.1
+      ],
+      "depth_range_m": [
+        0.05,
+        0.2
+      ],
+      "remanence_ratio_range": [
+        0.05,
+        0.35
+      ],
+      "r_5nt_m": 2.8,
+      "pure_remanent": false,
+      "pawnee_reference": "M12 A1 Anti-tank practice mine (A25, 4200 g, 12 cm depth)"
+    },
+    "ap_mine_ozm72": {
+      "category": "ap_mine_ozm72",
+      "display_name": "Metallic AP mine (OZM-72)",
+      "is_mine": true,
+      "moment_range_am2": [
+        0.055,
+        0.11
+      ],
+      "depth_range_m": [
+        0.02,
+        0.12
+      ],
+      "remanence_ratio_range": [
+        0.1,
+        0.5
+      ],
+      "r_5nt_m": 1.3,
+      "pure_remanent": false,
+      "pawnee_reference": "POMZ-2M (B19, 1198 g) / M2A3 bounding landmine (E7, 840 g)"
+    },
+    "grenade_rgd5": {
+      "category": "grenade_rgd5",
+      "display_name": "Grenade / submunition (RGD-5 / M42)",
+      "is_mine": true,
+      "moment_range_am2": [
+        0.003,
+        0.006
+      ],
+      "depth_range_m": [
+        0.0,
+        0.08
+      ],
+      "remanence_ratio_range": [
+        0.15,
+        0.7
+      ],
+      "r_5nt_m": 0.5,
+      "pure_remanent": false,
+      "pawnee_reference": "M42/M46 submunitions (C17-C20, ~210 g) & M228 grenades (B1-B15, ~480 g)"
+    },
+    "plastic_mine_m19": {
+      "category": "plastic_mine_m19",
+      "display_name": "Minimum-metal / plastic mine (M19 / AP)",
+      "is_mine": true,
+      "moment_range_am2": [
+        0.0001,
+        0.005
+      ],
+      "depth_range_m": [
+        0.0,
+        0.12
+      ],
+      "remanence_ratio_range": [
+        0.1,
+        0.6
+      ],
+      "r_5nt_m": 0.25,
+      "pure_remanent": false,
+      "pawnee_reference": "PMN (D22, 248 g), VS-1.6 (F5), TS-50 (D24), PFM-1 (D1-D18)"
+    },
+    "clutter": {
+      "category": "clutter",
+      "display_name": "Shallow ferrous clutter",
+      "is_mine": false,
+      "moment_range_am2": [
+        0.001,
+        0.03
+      ],
+      "depth_range_m": [
+        0.0,
+        0.1
+      ],
+      "remanence_ratio_range": [
+        1.0,
+        1.0
+      ],
+      "r_5nt_m": null,
+      "pure_remanent": true,
+      "pawnee_reference": "Ferrous shrapnel & metallic scrap (F11, F13, F17, F19, F21, F23)"
+    }
+  },
+  "scenarios": {
+    "easy": {
+      "description": "High-SNR metallic AT/AP mines with sparse shallow clutter (0.05/m^2).",
+      "mine_counts": {
+        "at_mine_tm62m": 8,
+        "ap_mine_ozm72": 7,
+        "grenade_rgd5": 0,
+        "plastic_mine_m19": 0
+      },
+      "clutter_density_per_m2": 0.05,
+      "min_mine_spacing_m": 6.0
+    },
+    "medium": {
+      "description": "Mixed AT/AP/grenade/plastic mines with moderate clutter (0.15/m^2).",
+      "mine_counts": {
+        "at_mine_tm62m": 6,
+        "ap_mine_ozm72": 8,
+        "grenade_rgd5": 7,
+        "plastic_mine_m19": 4
+      },
+      "clutter_density_per_m2": 0.15,
+      "min_mine_spacing_m": 5.0
+    },
+    "hard": {
+      "description": "Small grenades & minimum-metal plastic mines in dense clutter (0.30/m^2).",
+      "mine_counts": {
+        "at_mine_tm62m": 4,
+        "ap_mine_ozm72": 7,
+        "grenade_rgd5": 12,
+        "plastic_mine_m19": 12
+      },
+      "clutter_density_per_m2": 0.3,
+      "min_mine_spacing_m": 4.0
+    }
+  },
+  "pawnee_site2_calibration": {
+    "site": "Pawnee Site 2, Oklahoma State University (DRC / SPH Engineering)",
+    "reference": "Baur et al. (2023), 131 seeded targets on 25 x 10 m grid (0-20 cm depth)",
+    "flights": {
+      "magnimbus_1m": {
+        "source_file": "2024-05-09-20-21-48-quspin.csv",
+        "sensor_type": "quspin",
+        "sample_count": 37882,
+        "decimation_stride": 5,
+        "duration_s": 758.0,
+        "origin_lat_deg": 36.3530597,
+        "origin_lon_deg": -96.8570474,
+        "extent_x_m": 36.67,
+        "extent_y_m": 24.41,
+        "agl_median_m": 2.0,
+        "agl_std_m": 0.754,
+        "tmi_median_nt": 50195.83,
+        "anomaly_rms_nt": 29.229,
+        "anomaly_p90_nt": 11.311,
+        "anomaly_p95_nt": 21.834,
+        "anomaly_p99_nt": 72.147,
+        "anomaly_max_nt": 1221.389,
+        "equiv_dipole_p99_am2": 3.2462,
+        "equiv_dipole_max_am2": 54.9559
+      },
+      "magnimbus_50cm": {
+        "source_file": "2024-05-09-21-03-09-quspin.csv",
+        "sensor_type": "quspin",
+        "sample_count": 43738,
+        "decimation_stride": 5,
+        "duration_s": 875.2,
+        "origin_lat_deg": 36.3530409,
+        "origin_lon_deg": -96.8570737,
+        "extent_x_m": 50.19,
+        "extent_y_m": 43.3,
+        "agl_median_m": 1.5,
+        "agl_std_m": 0.794,
+        "tmi_median_nt": 50207.74,
+        "anomaly_rms_nt": 36.795,
+        "anomaly_p90_nt": 20.714,
+        "anomaly_p95_nt": 44.388,
+        "anomaly_p99_nt": 147.414,
+        "anomaly_max_nt": 660.099,
+        "equiv_dipole_p99_am2": 2.9072,
+        "equiv_dipole_max_am2": 13.0182
+      },
+      "magnimbus_20cm": {
+        "source_file": "2024-05-09-21-23-22-quspin.csv",
+        "sensor_type": "quspin",
+        "sample_count": 37755,
+        "decimation_stride": 5,
+        "duration_s": 755.81,
+        "origin_lat_deg": 36.35305,
+        "origin_lon_deg": -96.8570603,
+        "extent_x_m": 34.97,
+        "extent_y_m": 27.01,
+        "agl_median_m": 1.2,
+        "agl_std_m": 0.964,
+        "tmi_median_nt": 50214.84,
+        "anomaly_rms_nt": 107.907,
+        "anomaly_p90_nt": 47.802,
+        "anomaly_p95_nt": 93.321,
+        "anomaly_p99_nt": 357.492,
+        "anomaly_max_nt": 3599.653,
+        "equiv_dipole_p99_am2": 3.7486,
+        "equiv_dipole_max_am2": 37.7451
+      },
+      "magdrone_1m": {
+        "source_file": "2024-05-09-17-40-17-sensys.csv",
+        "sensor_type": "sensys",
+        "sample_count": 55776,
+        "decimation_stride": 5,
+        "duration_s": 1115.5,
+        "origin_lat_deg": 36.3530581,
+        "origin_lon_deg": -96.8570379,
+        "extent_x_m": 35.83,
+        "extent_y_m": 23.51,
+        "agl_median_m": 2.0,
+        "agl_std_m": 0.457,
+        "tmi_median_nt": 50165.5,
+        "anomaly_rms_nt": 10.671,
+        "anomaly_p90_nt": 12.2,
+        "anomaly_p95_nt": 19.2,
+        "anomaly_p99_nt": 51.425,
+        "anomaly_max_nt": 94.7,
+        "equiv_dipole_p99_am2": 2.3138,
+        "equiv_dipole_max_am2": 4.261
+      },
+      "magdrone_50cm": {
+        "source_file": "2024-05-09-18-03-43-sensys.csv",
+        "sensor_type": "sensys",
+        "sample_count": 56282,
+        "decimation_stride": 5,
+        "duration_s": 1125.62,
+        "origin_lat_deg": 36.3530576,
+        "origin_lon_deg": -96.8570402,
+        "extent_x_m": 38.24,
+        "extent_y_m": 23.51,
+        "agl_median_m": 1.51,
+        "agl_std_m": 0.443,
+        "tmi_median_nt": 50162.2,
+        "anomaly_rms_nt": 31.017,
+        "anomaly_p90_nt": 25.0,
+        "anomaly_p95_nt": 45.1,
+        "anomaly_p99_nt": 139.9,
+        "anomaly_max_nt": 590.1,
+        "equiv_dipole_p99_am2": 2.8118,
+        "equiv_dipole_max_am2": 11.8601
+      }
+    },
+    "exported_flight_artifacts": [
+      {
+        "name": "pawnee_magnimbus_1m.npz",
+        "size_kib": 411.5
+      },
+      {
+        "name": "pawnee_magdrone_1m.npz",
+        "size_kib": 936.6
+      }
+    ]
+  }
+}

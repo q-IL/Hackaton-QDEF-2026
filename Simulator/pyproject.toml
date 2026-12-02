@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qdef-mag-testbed"
+version = "0.1.0"
+description = "Virtual magnetic sensor testbed for hybrid quantum-classical (OPM + Fluxgate) drone landmine detection"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+igrf = ["ppigrf>=2.0"]
+viz = ["matplotlib>=3.8"]
+dev = ["pytest>=8.0", "matplotlib>=3.8", "ppigrf>=2.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,14 @@
+.idea/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Raw external datasets (keep only lightweight processed artifacts < 5 MB in git)
+data/raw/*
+!data/raw/.gitkeep
