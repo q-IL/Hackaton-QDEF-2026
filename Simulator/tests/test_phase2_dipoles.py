@@ -237,13 +237,21 @@ class TestUSGSAndPawneePipelines(unittest.TestCase):
         cal = catalog.get("pawnee_site2_calibration", {})
         self.assertIn("flights", cal)
         if cal["flights"]:
-            self.assertIn("magnimbus_1m", cal["flights"])
-            self.assertIn("magdrone_1m", cal["flights"])
-
-            opm_flight = load_flight("pawnee_magnimbus_1m")
-            fg_flight = load_flight("pawnee_magdrone_1m")
-            self.assertAlmostEqual(float(np.median(opm_flight["tmi_nt"])), 50_200.0, delta=300.0)
-            self.assertEqual(fg_flight["b_vec_nt"].shape[1], 3)
+            for name in (
+                "magnimbus_1m",
+                "magnimbus_50cm",
+                "magnimbus_20cm",
+                "magdrone_1m",
+                "magdrone_50cm",
+            ):
+                self.assertIn(name, cal["flights"])
+                fl = load_flight(f"pawnee_{name}")
+                self.assertAlmostEqual(float(np.median(fl["tmi_nt"])), 50_200.0, delta=300.0)
+                self.assertIn("roll_deg", fl)
+                self.assertIn("pitch_deg", fl)
+                self.assertIn("velocity_mps", fl)
+                if name.startswith("magdrone"):
+                    self.assertEqual(fl["b_vec_nt"].shape[1], 3)
 
         # Entire processed directory stays lightweight (< 5 MB total)
         total_bytes = sum(p.stat().st_size for p in PROCESSED_DATA_DIR.glob("*") if p.is_file())

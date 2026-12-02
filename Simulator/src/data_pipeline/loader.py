@@ -39,8 +39,14 @@ FIELD_PRESET_FILES: dict[str, str] = {
 FLIGHT_PRESET_FILES: dict[str, str] = {
     "pawnee_magnimbus_1m": "pawnee_magnimbus_1m.npz",
     "magnimbus_1m": "pawnee_magnimbus_1m.npz",
+    "pawnee_magnimbus_50cm": "pawnee_magnimbus_50cm.npz",
+    "magnimbus_50cm": "pawnee_magnimbus_50cm.npz",
+    "pawnee_magnimbus_20cm": "pawnee_magnimbus_20cm.npz",
+    "magnimbus_20cm": "pawnee_magnimbus_20cm.npz",
     "pawnee_magdrone_1m": "pawnee_magdrone_1m.npz",
     "magdrone_1m": "pawnee_magdrone_1m.npz",
+    "pawnee_magdrone_50cm": "pawnee_magdrone_50cm.npz",
+    "magdrone_50cm": "pawnee_magdrone_50cm.npz",
 }
 
 GROUND_TRUTH_PRESET_FILES: dict[str, str] = {

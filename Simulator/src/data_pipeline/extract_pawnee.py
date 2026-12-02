@@ -1,17 +1,25 @@
 """Extract Pawnee Site 2 SPH Engineering flights & calibrate mine_catalog.json.
 
 Reads real Pawnee Site 2 magnetometry CSVs (MagNIMBUS QuSpin QTFM atomic scalar
-and SENSYS MagDrone R1 3-axis fluxgate) when present in ``Simulator/data/raw/pawnee``
-or in the sibling ``Atomic Total-Field vs Fluxgate Magnetometer Oklahoma State University``
-directory.
+at 1 m / 0.5 m / 0.2 m AGL and SENSYS MagDrone R1 3-axis fluxgate at 1 m / 0.5 m
+AGL) together with their matching ``*-position.csv`` telemetry (Pitch, Roll,
+Heading, Velocity) from ``Simulator/data/raw/pawnee`` or the sibling
+``Atomic Total-Field vs Fluxgate Magnetometer Oklahoma State University`` folder.
 
-Produces lightweight committed artifacts under ``Simulator/data/processed/`` (< 5 MB):
+Produces lightweight committed artifacts under ``Simulator/data/processed/`` (< 5 MB total):
     - ``mine_catalog.json``: target dipole catalog calibrated with Pawnee Site 2 stats
-    - ``pawnee_magnimbus_1m.npz``: compact 50 Hz ENU flight (MagNIMBUS 1 m AGL)
-    - ``pawnee_magdrone_1m.npz``: compact 50 Hz ENU flight (MagDrone R1 1 m AGL)
+    - ``pawnee_magnimbus_1m.npz``   (25 Hz ENU + attitude, MagNIMBUS 1.0 m AGL)
+    - ``pawnee_magnimbus_50cm.npz`` (25 Hz ENU + attitude, MagNIMBUS 0.5 m AGL)
+    - ``pawnee_magnimbus_20cm.npz`` (25 Hz ENU + attitude, MagNIMBUS 0.2 m AGL)
+    - ``pawnee_magdrone_1m.npz``    (25 Hz ENU + attitude + 3-axis B, MagDrone R1 1.0 m AGL)
+    - ``pawnee_magdrone_50cm.npz``  (25 Hz ENU + attitude + 3-axis B, MagDrone R1 0.5 m AGL)
+
+Optionally also exports lossless full-rate 250 Hz ``.npz`` files into a gitignored
+directory via ``--full-rate-dir data/raw/pawnee_full_250hz``.
 
 Usage:
-    python -m src.data_pipeline.extract_pawnee
+    python Simulator/src/data_pipeline/extract_pawnee.py
+    python Simulator/src/data_pipeline/extract_pawnee.py --full-rate-dir Simulator/data/raw/pawnee_full_250hz
 """
 
 from __future__ import annotations
@@ -62,23 +70,78 @@ def latlon_to_local_enu(
     return east, north, up, lat0, lon0
 
 
+def _load_position_telemetry(pos_csv: Path) -> dict[str, np.ndarray] | None:
+    """Load Time, Pitch, Roll, Heading, Velocity from an SPH ``*-position.csv`` file."""
+    if not pos_csv.exists():
+        return None
+    t_list: list[float] = []
+    pitch_list: list[float] = []
+    roll_list: list[float] = []
+    vel_list: list[float] = []
+
+    with pos_csv.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            p_str = (row.get("Pitch") or "").strip()
+            r_str = (row.get("Roll") or "").strip()
+            if not p_str or not r_str:
+                continue
+            try:
+                t_val = _parse_hhmmss_to_seconds(row["Time"])
+                p_val = float(p_str)
+                r_val = float(r_str)
+                v_str = (row.get("Velocity") or "").strip()
+                v_val = float(v_str) if v_str else 0.0
+            except (KeyError, ValueError):
+                continue
+            if math.isfinite(t_val) and math.isfinite(p_val) and math.isfinite(r_val):
+                t_list.append(t_val)
+                pitch_list.append(p_val)
+                roll_list.append(r_val)
+                vel_list.append(v_val if math.isfinite(v_val) else 0.0)
+
+    if len(t_list) < 2:
+        return None
+    order = np.argsort(t_list)
+    return {
+        "t_abs": np.asarray(t_list, dtype=np.float64)[order],
+        "pitch_deg": np.asarray(pitch_list, dtype=np.float64)[order],
+        "roll_deg": np.asarray(roll_list, dtype=np.float64)[order],
+        "velocity_mps": np.asarray(vel_list, dtype=np.float64)[order],
+    }
+
+
+def _find_matching_position_csv(mag_csv: Path) -> Path | None:
+    """Locate the sibling ``*-position.csv`` matching a ``*-quspin.csv`` or ``*-sensys.csv``."""
+    stem = mag_csv.stem
+    for suffix in ("-quspin", "-sensys"):
+        if stem.endswith(suffix):
+            candidate = mag_csv.with_name(f"{stem[:-len(suffix)]}-position.csv")
+            if candidate.exists():
+                return candidate
+    matches = sorted(mag_csv.parent.glob("*-position.csv"))
+    return matches[0] if matches else None
+
+
 def load_sph_raw_csv(
     csv_path: Path,
     *,
     sensor_type: str,
-    decimate: int = 5,
+    decimate: int = 10,
     min_agl_m: float = 0.12,
-    rolling_median_window: int = 501,
+    rolling_median_window_s: float = 10.0,
 ) -> dict[str, Any]:
     """Load an SPH Engineering QuSpin (MagNIMBUS) or SENSYS (MagDrone R1) raw CSV.
+
+    Merges Roll, Pitch, and Velocity from the sibling ``*-position.csv`` when present.
 
     Args:
         csv_path: Path to raw ``*-quspin.csv`` or ``*-sensys.csv`` file.
         sensor_type: ``'quspin'`` or ``'sensys'``.
-        decimate: Integer decimation stride (5 reduces 250 Hz -> 50 Hz for < 1 MB .npz).
+        decimate: Integer decimation stride (1 = lossless 250 Hz; 10 = compact 25 Hz).
         min_agl_m: Minimum AGL threshold [m] to discard ground-idle samples.
-        rolling_median_window: Odd window length (in decimated samples) for rolling
-            median background detrending (matches SPH Appendix A ~10 s window).
+        rolling_median_window_s: Window duration [s] for rolling median detrending
+            (10 s matches SPH Appendix A's 2500 fiducials at 250 Hz).
 
     Returns:
         Dict of compact NumPy arrays and summary statistics.
@@ -143,8 +206,7 @@ def load_sph_raw_csv(
     if len(t_list) < 20:
         raise ValueError(f"Insufficient valid rows parsed from {csv_path}")
 
-    t_arr = np.asarray(t_list, dtype=np.float64)
-    t_arr -= t_arr[0]
+    t_abs = np.asarray(t_list, dtype=np.float64)
     lat_arr = np.asarray(lat_list, dtype=np.float64)
     lon_arr = np.asarray(lon_list, dtype=np.float64)
     agl_arr = np.asarray(agl_list, dtype=np.float64)
@@ -156,8 +218,7 @@ def load_sph_raw_csv(
     if np.any(valid_agl):
         airborne = valid_agl & (agl_arr >= min_agl_m)
         if np.count_nonzero(airborne) > 50:
-            t_arr = t_arr[airborne]
-            t_arr -= t_arr[0]
+            t_abs = t_abs[airborne]
             lat_arr = lat_arr[airborne]
             lon_arr = lon_arr[airborne]
             agl_arr = agl_arr[airborne]
@@ -168,24 +229,40 @@ def load_sph_raw_csv(
                 by_list = list(np.asarray(by_list)[airborne])
                 bz_list = list(np.asarray(bz_list)[airborne])
 
+    t_arr = t_abs - t_abs[0]
     east, north, up, lat0, lon0 = latlon_to_local_enu(lat_arr, lon_arr, agl_arr)
-    # Shift x, y so survey bounding box starts near (0, 0)
     east -= float(np.min(east))
     north -= float(np.min(north))
 
-    win = max(5, min(int(rolling_median_window), len(tmi_arr) // 3 * 2 + 1))
+    # Merge Pitch, Roll, Velocity from sibling *-position.csv
+    pos_csv = _find_matching_position_csv(csv_path)
+    pos_tel = _load_position_telemetry(pos_csv) if pos_csv is not None else None
+    if pos_tel is not None:
+        pitch_deg = np.interp(t_abs, pos_tel["t_abs"], pos_tel["pitch_deg"])
+        roll_deg = np.interp(t_abs, pos_tel["t_abs"], pos_tel["roll_deg"])
+        vel_mps = np.interp(t_abs, pos_tel["t_abs"], pos_tel["velocity_mps"])
+    else:
+        pitch_deg = np.full_like(t_arr, np.nan)
+        roll_deg = np.full_like(t_arr, np.nan)
+        vel_mps = np.full_like(t_arr, np.nan)
+
+    # Estimate sample rate and apply 10 s rolling median detrending (SPH Appendix A)
+    dt_med = float(np.median(np.diff(t_arr))) if len(t_arr) > 1 else (stride / 250.0)
+    fs_hz = (1.0 / dt_med) if dt_med > 0.0 else (250.0 / stride)
+    win = max(5, min(int(round(rolling_median_window_s * fs_hz)), len(tmi_arr) // 3 * 2 + 1))
     if win % 2 == 0:
         win += 1
     baseline = median_filter(tmi_arr, size=win, mode="nearest")
     tmi_anomaly = tmi_arr - baseline
 
-    # Compute empirical statistics
     abs_anom = np.abs(tmi_anomaly)
     agl_med = float(np.nanmedian(up)) if np.any(np.isfinite(up)) else math.nan
     stats: dict[str, Any] = {
         "source_file": csv_path.name,
+        "position_file": pos_csv.name if pos_csv is not None else None,
         "sensor_type": sensor_type,
         "sample_count": int(len(t_arr)),
+        "sample_rate_hz": round(fs_hz, 2),
         "decimation_stride": stride,
         "duration_s": round(float(t_arr[-1]), 2),
         "origin_lat_deg": round(lat0, 7),
@@ -202,9 +279,7 @@ def load_sph_raw_csv(
         "anomaly_max_nt": round(float(np.max(abs_anom)), 3),
     }
     if math.isfinite(agl_med) and agl_med > 0.1:
-        # Rough upper-bound equivalent dipole moment from 99th percentile anomaly:
-        # B_peak ~ 200 * m / z^3  =>  m ~ B_peak * z^3 / 200
-        z_eff = agl_med + 0.08  # typical 8 cm average burial depth at Pawnee Site 2
+        z_eff = agl_med + 0.08
         stats["equiv_dipole_p99_am2"] = round(
             float(np.percentile(abs_anom, 99) * (z_eff**3) / 200.0), 4
         )
@@ -217,9 +292,13 @@ def load_sph_raw_csv(
         "x_m": east.astype(np.float32),
         "y_m": north.astype(np.float32),
         "z_m": up.astype(np.float32),
+        "roll_deg": roll_deg.astype(np.float32),
+        "pitch_deg": pitch_deg.astype(np.float32),
         "heading_deg": hdg_arr.astype(np.float32),
+        "velocity_mps": vel_mps.astype(np.float32),
         "tmi_nt": tmi_arr.astype(np.float64),
         "tmi_anomaly_nt": tmi_anomaly.astype(np.float32),
+        "sample_rate_hz": np.float64(fs_hz),
         "origin_lat_lon": np.array([lat0, lon0], dtype=np.float64),
     }
     if sensor_type == "sensys":
@@ -252,48 +331,55 @@ def find_pawnee_raw_root(explicit_root: Path | None = None) -> Path | None:
     return None
 
 
+PAWNEE_FLIGHT_SPECS: tuple[tuple[str, str, str], ...] = (
+    (
+        "magnimbus_1m",
+        "quspin",
+        "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 1m/*-quspin.csv",
+    ),
+    (
+        "magnimbus_50cm",
+        "quspin",
+        "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 50cm/*-quspin.csv",
+    ),
+    (
+        "magnimbus_20cm",
+        "quspin",
+        "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 20cm/*-quspin.csv",
+    ),
+    (
+        "magdrone_1m",
+        "sensys",
+        "Capteur classique (MagDrone R1)/SENSYS MagDrone R1 raw data/R1 1m/*-sensys.csv",
+    ),
+    (
+        "magdrone_50cm",
+        "sensys",
+        "Capteur classique (MagDrone R1)/SENSYS MagDrone R1 raw data/R1 50cm/*-sensys.csv",
+    ),
+)
+
+
 def extract_pawnee_dataset(
     raw_root: Path | None = None,
     *,
     output_dir: Path = PROCESSED_DATA_DIR,
-    decimate: int = 5,
+    decimate: int = 10,
+    full_rate_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Extract Pawnee Site 2 flights and write calibrated ``mine_catalog.json``."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    detected_root = find_pawnee_raw_root(raw_root)
+    """Extract all 5 Pawnee Site 2 flights and write calibrated ``mine_catalog.json``.
 
-    flight_specs = [
-        (
-            "magnimbus_1m",
-            "quspin",
-            "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 1m/*-quspin.csv",
-            True,
-        ),
-        (
-            "magnimbus_50cm",
-            "quspin",
-            "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 50cm/*-quspin.csv",
-            False,
-        ),
-        (
-            "magnimbus_20cm",
-            "quspin",
-            "Capteur quantique (MagNIMBUS)/MagNIMBUS raw data/MagNIMBUS 20cm/*-quspin.csv",
-            False,
-        ),
-        (
-            "magdrone_1m",
-            "sensys",
-            "Capteur classique (MagDrone R1)/SENSYS MagDrone R1 raw data/R1 1m/*-sensys.csv",
-            True,
-        ),
-        (
-            "magdrone_50cm",
-            "sensys",
-            "Capteur classique (MagDrone R1)/SENSYS MagDrone R1 raw data/R1 50cm/*-sensys.csv",
-            False,
-        ),
-    ]
+    Args:
+        raw_root: Optional explicit path to the raw SPH Engineering dataset folder.
+        output_dir: Committed processed directory (default ``Simulator/data/processed``).
+        decimate: Stride for compact committed .npz files (default 10 -> 25 Hz, < 2 MB total).
+        full_rate_dir: Optional gitignored output directory for lossless 250 Hz .npz files.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if full_rate_dir is not None:
+        full_rate_dir.mkdir(parents=True, exist_ok=True)
+
+    detected_root = find_pawnee_raw_root(raw_root)
 
     calibration: dict[str, Any] = {
         "site": "Pawnee Site 2, Oklahoma State University (DRC / SPH Engineering)",
@@ -303,25 +389,33 @@ def extract_pawnee_dataset(
     }
 
     if detected_root is not None:
-        for key, sensor_type, glob_pattern, save_npz in flight_specs:
+        for key, sensor_type, glob_pattern in PAWNEE_FLIGHT_SPECS:
             matches = sorted(detected_root.glob(glob_pattern))
             if not matches:
                 continue
+
             parsed = load_sph_raw_csv(
                 matches[0], sensor_type=sensor_type, decimate=decimate
             )
             calibration["flights"][key] = parsed["stats"]
 
-            if save_npz:
-                npz_name = f"pawnee_{key}.npz"
-                npz_path = output_dir / npz_name
-                np.savez_compressed(npz_path, **parsed["arrays"])
-                calibration["exported_flight_artifacts"].append(
-                    {
-                        "name": npz_name,
-                        "size_kib": round(npz_path.stat().st_size / 1024.0, 1),
-                    }
+            npz_name = f"pawnee_{key}.npz"
+            npz_path = output_dir / npz_name
+            np.savez_compressed(npz_path, **parsed["arrays"])
+            calibration["exported_flight_artifacts"].append(
+                {
+                    "name": npz_name,
+                    "sample_rate_hz": parsed["stats"]["sample_rate_hz"],
+                    "size_kib": round(npz_path.stat().st_size / 1024.0, 1),
+                }
+            )
+
+            if full_rate_dir is not None:
+                parsed_full = load_sph_raw_csv(
+                    matches[0], sensor_type=sensor_type, decimate=1
                 )
+                full_path = full_rate_dir / f"pawnee_{key}_250hz.npz"
+                np.savez_compressed(full_path, **parsed_full["arrays"])
     else:
         calibration["note"] = (
             "Raw Pawnee Site 2 CSVs not found locally; catalog populated from "
@@ -336,7 +430,7 @@ def extract_pawnee_dataset(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Extract Pawnee Site 2 flights and calibrate mine_catalog.json."
+        description="Extract all 5 Pawnee Site 2 flights and calibrate mine_catalog.json."
     )
     parser.add_argument(
         "--raw-dir",
@@ -348,13 +442,19 @@ def main() -> None:
         "--output-dir",
         type=Path,
         default=PROCESSED_DATA_DIR,
-        help="Processed output directory (default: Simulator/data/processed).",
+        help="Compact committed output directory (default: Simulator/data/processed).",
     )
     parser.add_argument(
         "--decimate",
         type=int,
-        default=5,
-        help="Decimation stride on 250 Hz raw CSVs (default: 5 -> 50 Hz).",
+        default=10,
+        help="Decimation stride for compact committed .npz files (default: 10 -> 25 Hz).",
+    )
+    parser.add_argument(
+        "--full-rate-dir",
+        type=Path,
+        default=None,
+        help="Optional gitignored directory to also export lossless 250 Hz .npz files.",
     )
     args = parser.parse_args()
 
@@ -362,18 +462,23 @@ def main() -> None:
         raw_root=args.raw_dir,
         output_dir=args.output_dir,
         decimate=args.decimate,
+        full_rate_dir=args.full_rate_dir,
     )
     cal = catalog.get("pawnee_site2_calibration", {})
     flights = cal.get("flights", {})
-    print(f"Wrote {args.output_dir / 'mine_catalog.json'} | calibrated flights={len(flights)}")
+    print(f"Wrote {args.output_dir / 'mine_catalog.json'} | extracted flights={len(flights)}")
     for name, st in flights.items():
         print(
-            f"  - {name}: n={st['sample_count']}, AGL={st['agl_median_m']} m, "
-            f"TMI={st['tmi_median_nt']} nT, anom p95={st['anomaly_p95_nt']} nT, "
-            f"p99={st['anomaly_p99_nt']} nT, max={st['anomaly_max_nt']} nT"
+            f"  - {name}: n={st['sample_count']} ({st['sample_rate_hz']} Hz), "
+            f"AGL={st['agl_median_m']} m, TMI={st['tmi_median_nt']} nT, "
+            f"anom p95={st['anomaly_p95_nt']} nT, p99={st['anomaly_p99_nt']} nT, "
+            f"max={st['anomaly_max_nt']} nT"
         )
     for art in cal.get("exported_flight_artifacts", []):
-        print(f"  -> exported {art['name']} ({art['size_kib']} KiB)")
+        print(f"  -> {args.output_dir / art['name']} ({art['size_kib']} KiB)")
+    if args.full_rate_dir is not None:
+        for p in sorted(args.full_rate_dir.glob("*.npz")):
+            print(f"  -> [250 Hz raw] {p} ({p.stat().st_size / 1024.0:.1f} KiB)")
 
 
 if __name__ == "__main__":
