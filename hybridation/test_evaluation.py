@@ -3,6 +3,7 @@ import numpy as np
 from hybridation.evaluation import (
     evaluer_methode,
     evaluer_preservation_pics,
+    executer_demo_complete,
     generer_figures_demo,
     tableau_comparatif,
 )
@@ -79,3 +80,27 @@ def test_generer_figures_demo_cree_les_3_png(tmp_path):
     for p in chemins:
         assert p.exists()
         assert p.stat().st_size > 10_000
+
+
+def test_demo_complete_avec_bruit_drone_et_tolles_lawson(tmp_path):
+    df, preservation, chemins = executer_demo_complete(
+        dossier_sortie=tmp_path, distance_drone_m=2.2
+    )
+
+    assert len(chemins) == 6
+    noms = {p.name for p in chemins}
+    assert "05_cartes_comparatives_champ.png" in noms
+    assert "06_courbe_champ_reel_vs_traite.png" in noms
+    for p in chemins:
+        assert p.exists()
+        assert p.stat().st_size > 10_000
+    assert (tmp_path / "metriques_comparaison.csv").exists()
+
+    par_nom = df.set_index("Methode")["RMSE globale (nT)"]
+    rmse_sans_tl = float(par_nom["Hybride EKF+RTS (sans TL)"])
+    rmse_avec_tl = float(par_nom["Hybride complet + TL (B1-B5)"])
+
+    assert rmse_sans_tl > 4.0
+    assert rmse_avec_tl < 0.6
+    assert rmse_avec_tl < 0.1 * rmse_sans_tl
+    assert preservation["erreur_relative_pct"] < 1.0
