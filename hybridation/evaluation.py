@@ -337,7 +337,7 @@ def _simuler_vol_avec_drone(
     from campagne_capteur_2 import d_fluxgate
     from campagne_capteurs import d_atomique
     from capteur_atomique import GAMMA_HZ_NT, Reglages, simuler as lecture_atomique
-    from fluxgate import avancer_etat_fluxgate, init_fluxgate, mesurer_fluxgate
+    from fluxgate import avancer_etat_fluxgate, init_fluxgate, mesurer_fluxgate_serie
     from scenario import generer_scenario
 
     serie, terrain, p = generer_scenario(**champ_kw)
@@ -403,26 +403,21 @@ def _simuler_vol_avec_drone(
                 | sat_brut[np.ceil(idx_decale[valide]).astype(int)]
             )
 
-        fg_pts = np.empty((len(fin), 3), dtype=float)
-        for j, i_fin in enumerate(fin):
-            if f["continuer_etat"] and t_prec is not None and t[i_fin] - t_prec > 1.5 * dt:
-                avancer_etat_fluxgate(
-                    etat_fg, (t[i_fin] - t_prec) - dt, b_pink=f["b_pink"], k_rw=f["k_rw"]
-                )
-            dT = (
-                float(f["delta_T"](t[i_fin]))
-                if callable(f["delta_T"])
-                else float(f["delta_T"] + f["derive_T_K_par_s"] * (t[i_fin] - t_debut))
+        if f["continuer_etat"] and t_prec is not None and dates_at[0] - t_prec > 1.5 * dt:
+            avancer_etat_fluxgate(
+                etat_fg, (dates_at[0] - t_prec) - dt, b_pink=f["b_pink"], k_rw=f["k_rw"]
             )
-            fg_pts[j] = (
-                np.asarray(
-                    mesurer_fluxgate(
-                        dt, *(B_tot[i_fin] * 1e-9), delta_T=dT, etat=etat_fg, **lecture
-                    )
-                )
-                * 1e9
+        if callable(f["delta_T"]):
+            dT_ligne = np.asarray([float(f["delta_T"](tv)) for tv in dates_at], dtype=float)
+        else:
+            dT_ligne = float(f["delta_T"]) + float(f["derive_T_K_par_s"]) * (dates_at - t_debut)
+        fg_pts = (
+            mesurer_fluxgate_serie(
+                dt, B_tot[fin] * 1e-9, dT_ligne, etat=etat_fg, **lecture
             )
-            t_prec = t[i_fin]
+            * 1e9
+        )
+        t_prec = float(dates_at[-1])
 
         blocs.append(
             (

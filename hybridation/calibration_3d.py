@@ -116,15 +116,32 @@ def calibrer_fluxgate_3d(
     lb = np.array([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5], dtype=float)
     ub = np.array([0.5, 0.5, 0.5, 2.0, 2.0, 2.0, 0.5, 0.5, 0.5], dtype=float)
 
-    # 5. Résolution non linéaire robuste (Huber)
+    # 5. Résolution non linéaire robuste (Huber) avec Jacobienne analytique
     def residus(theta: np.ndarray) -> np.ndarray:
         b_tilde, L = deplier_parametres(theta)
         B_cal_tilde = (z_fg_tilde - b_tilde) @ L.T
         return np.linalg.norm(B_cal_tilde, axis=1) - z_opm_tilde
 
+    def jacobienne(theta: np.ndarray) -> np.ndarray:
+        b_tilde, L = deplier_parametres(theta)
+        d = z_fg_tilde - b_tilde
+        B_cal_tilde = d @ L.T
+        r = np.maximum(np.linalg.norm(B_cal_tilde, axis=1, keepdims=True), 1e-12)
+        u = B_cal_tilde / r
+        J = np.empty((n_val, 9), dtype=float)
+        J[:, 0:3] = -(u @ L)
+        J[:, 3] = u[:, 0] * d[:, 0]
+        J[:, 4] = u[:, 1] * d[:, 1]
+        J[:, 5] = u[:, 2] * d[:, 2]
+        J[:, 6] = u[:, 1] * d[:, 0]
+        J[:, 7] = u[:, 2] * d[:, 0]
+        J[:, 8] = u[:, 2] * d[:, 1]
+        return J
+
     res = least_squares(
         residus,
         theta0,
+        jac=jacobienne,
         bounds=(lb, ub),
         method="trf",
         loss="huber",
