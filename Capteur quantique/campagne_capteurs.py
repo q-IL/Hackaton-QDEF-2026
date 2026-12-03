@@ -2,7 +2,10 @@
 
 simuler(d_champ, d_atomique, d_nv) retourne un dictionnaire :
   mesures       une ligne par fenêtre commune : ligne, date de fin (s), x/y/z (m),
-                module atomique et Bz NV (nT). Les champs vrais au paoint figurent aussi.
+                module atomique et Bz NV (nT). Les champs vrais au point figurent aussi.
+                module_atomique_brut_nT est la lecture à t_s. t_champ_atomique_s
+                est la date attribuée à cette lecture après correction du retard.
+                module_atomique_nT est le module recalé sur t_s, ou NaN hors couverture.
   lignes        mesures vectorielles brutes du générateur, dans l’ordre du vol.
   carte         grille X_m, Y_m, hauteur h_m, contribution vectorielle en nT
                 par rapport au fond et anomalie scalaire (objets + sol).
@@ -63,6 +66,7 @@ d_champ = {
 
 d_atomique = {
     "tau_s": 0.001,              # intervalle d’intégration en s, > 0
+    "retard_s": 0.018,           # retard empirique en secondes ; 0 désactive le recalage
     "reference_nt": None,        # None : module du fond nominal ; sinon valeur positive en nT
     "demi_largeur_hz": 10.,      # demi-largeur de la résonance, Hz > 0
     "kp_hz_rad": 3., "ki_hz_rad_s": 600.,  # gains de boucle, >= 0
@@ -130,7 +134,10 @@ def simuler(champ=None, atomique=None, nv=None):
     fond = 1e9 * b0_vecteur(c["F_nT"], c["inclinaison_deg"], c["declinaison_deg"])
     if a["reference_nt"] is None:
         a["reference_nt"] = float(np.linalg.norm(fond))
-    reg = Reglages(**a)
+    retard = a["retard_s"]
+    if not np.isfinite(retard) or retard < 0:
+        raise ValueError("Le retard atomique doit être fini et positif ou nul.")
+    reg = Reglages(**{k: v for k, v in a.items() if k != "retard_s"})
     optique = n.copy()
     methode, total = optique.pop("methode"), optique.pop("N_total")
     prop = n["proportion_imparfaits"]
@@ -171,7 +178,15 @@ def simuler(champ=None, atomique=None, nv=None):
             raise ValueError(f"Lectures désynchronisées sur la ligne {ident}.")
         table = pd.DataFrame(pa, columns=["ligne", "t_s", "x_m", "y_m", "z_m"])
         table["ligne"] = ident
-        table["module_atomique_nT"], table["Bz_nv_nT"] = at, bz
+        table["module_atomique_brut_nT"] = at
+        table["t_champ_atomique_s"] = dates_at - retard
+        # Pour estimer le champ à t, utiliser la lecture à t + retard sur cette
+        # seule ligne. La grille régulière en unités de fenêtres évite les erreurs
+        # d'arrondi dues aux dates absolues. Hors de la ligne, laisser NaN.
+        indices = np.arange(len(at))
+        table["module_atomique_nT"] = np.interp(
+            indices + retard / dt, indices, at, left=np.nan, right=np.nan)
+        table["Bz_nv_nT"] = bz
         table["module_vrai_nT"], table["Bz_vrai_nT"] = module[fin], b[fin, 2]
         mesures.append(table)
     if not mesures:
