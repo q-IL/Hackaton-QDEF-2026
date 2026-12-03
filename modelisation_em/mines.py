@@ -150,7 +150,7 @@ def _tirer_proprietes(rng, type_obj, facteur_Q):
 def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M15", "M16", "M19"),
                     n_debris=0, disposition="aleatoire", espacement_min=1.0, facteur_Q=1.0, seed=0,
                     proportions_debris=None, espacement_debris=0.2,
-                    regroupement_debris=False, n_impacts=3, rayon_impact=1.5):
+                    regroupement_debris=False, n_impacts=3, rayon_impact=1.5, types_imposes=None):
     """Génère un terrain : liste d'objets enterrés avec position et moments.
 
     B0                  : champ terrestre (3,) en tesla (voir champ.b0_vecteur)
@@ -178,7 +178,12 @@ def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M
 
     # 1. Mines
     xy_mines = _tirer_positions(rng, n_mines, zone, espacement_min, disposition)
-    types_m = list(rng.choice(types_mines, size=n_mines)) if n_mines else []
+    if types_imposes is None:
+        types_m = list(rng.choice(types_mines, size=n_mines)) if n_mines else []
+    else:
+        if len(types_imposes) != n_mines or any(not CATALOGUE[t]["mine"] for t in types_imposes):
+            raise ValueError("Fournir un type de mine par mine imposée.")
+        types_m = list(rng.permutation(types_imposes))
     dirs_m = directions_aleatoires(rng, n_mines)
     for type_obj, (x, y), d in zip(types_m, xy_mines, dirs_m):
         profondeur, norme_ind, Q = _tirer_proprietes(rng, type_obj, facteur_Q)
@@ -189,6 +194,11 @@ def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M
         props = dict(PROPORTIONS_DEBRIS if proportions_debris is None else proportions_debris)
         familles = list(props)
         poids = np.array([props[f] for f in familles], dtype=float)
+        if (not familles or any(f not in PROPORTIONS_DEBRIS for f in familles)
+                or not np.isfinite(poids).all() or np.any(poids < 0) or poids.sum() <= 0):
+            raise ValueError("Vérifier les familles et les poids de proportions_debris.")
+        if espacement_debris < 0 or (regroupement_debris and (n_impacts < 1 or rayon_impact <= 0)):
+            raise ValueError("Vérifier espacement_debris, n_impacts et rayon_impact.")
         types_d = list(rng.choice(familles, size=n_debris, p=poids / poids.sum()))
         xmin, xmax, ymin, ymax = zone
         if regroupement_debris:
@@ -206,7 +216,7 @@ def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M
     colonnes = ["id", "type", "famille", "mine", "x", "y", "profondeur", "hauteur", "profondeur_centre", "z",
                 "Q", "moment_induit",
                 "mx", "my", "mz", "mx_ind", "my_ind", "mz_ind", "mx_rem", "my_rem", "mz_rem"]
-    return pd.DataFrame(lignes, columns=colonnes)
+    return pd.DataFrame(lignes, columns=colonnes).astype({"mine": bool})
 
 
 def tableaux(terrain):

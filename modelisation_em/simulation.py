@@ -35,6 +35,10 @@ REGLAGES = {
     "fs": 250.0,              # fréquence d'échantillonnage, en Hz
     "espacement": 1.0,        # distance entre les lignes de vol, en m
     "direction": "NS",
+    # Demi-tours enregistrés : le drone tourne en demi-cercle entre deux lignes (cap continu),
+    # utile pour l'hybridation / calibration du fluxgate. Ces mesures ont demi_tour = True
+    # (et ligne = 10000 + k) : l'équipe détection peut les ignorer. False = comme avant.
+    "mesure_demi_tours": True,
     "facteur_Q": 1.0,         # 0 = pas de rémanent
     # Incertitudes du vol (mettre 0 partout pour un vol parfait)
     "sigma_h": 0.05,          # variation vraie de la hauteur, en m (écart-type)
@@ -56,10 +60,25 @@ REGLAGES = {
     "tau_pulsations_s": 60.0,      # micropulsations : durée typique, en s
     "fs_base": 1.0,                # fréquence de la station de base, en Hz
     "sigma_base_nT": 0.01,         # bruit propre de la station de base, en nT
+    # Attitude du drone. Ne touche QUE les composantes vectorielles (Bx, By, Bz et
+    # Bx_corps, By_corps, Bz_corps) ; B_total et dB_total (capteur scalaire) sont inchangés.
+    # a) Mouvements VRAIS du drone autour du vol nominal (hypothèse « douce », à sourcer) :
+    "sigma_roulis_deg": 1.0,
+    "sigma_tangage_deg": 1.0,
+    "sigma_lacet_deg": 1.0,
+    "tau_attitude_s": 2.0,    # « mémoire » des mouvements du drone, en s
+    # b) Erreur RÉSIDUELLE de la centrale inertielle (ce qui reste après redressement) :
+    #    0,05° = centrale haut de gamme (≈ 20 nT d'écart-type sur Bz redressé en vol NS) ;
+    #    0,4–0,5° = milieu de gamme (fort). Erreur de cap mise à 0 ici pour rester « doux »
+    #    (en réalité plutôt 0,3–0,6° : Bx et By redressés seraient alors très touchés).
+    "sigma_err_roulis_tangage_deg": 0.05,
+    "sigma_err_lacet_deg": 0.0,
+    "tau_err_attitude_s": 10.0,   # « mémoire » de l'erreur, en s (hypothèse : lente)
     "seed": 17,               # même graine → même terrain
     "seed_vol": 0,            # même graine → mêmes incertitudes de vol
     "seed_sol": 0,            # même graine → même carte de sol
     "seed_externe": 0,        # même graine → mêmes micropulsations
+    "seed_attitude": 0,       # même graine → mêmes erreurs d'attitude
 }
 NOM = "simulation"            # début du nom des fichiers écrits
 
@@ -103,7 +122,7 @@ X, Y, A = carte_anomalie(terrain, p, pas=0.05)
 lim = np.percentile(np.abs(A), 99.5)
 
 # Ligne de vol qui passe le plus près de l'objet au plus fort signal
-i_max = serie["dB_total"].abs().idxmax()
+i_max = serie.loc[~serie["demi_tour"], "dB_total"].abs().idxmax()   # hors demi-tours
 ligne_max = serie.loc[i_max, "ligne"]
 une_ligne = serie[serie["ligne"] == ligne_max]
 
