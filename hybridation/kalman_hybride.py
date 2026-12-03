@@ -1,7 +1,19 @@
 from dataclasses import dataclass
+import math
 import numpy as np
 
 from hybridation.calibration_3d import ResultatCalibration3D, appliquer_calibration
+
+try:
+    from numba import njit
+    _HAS_NUMBA = True
+except ImportError:
+    _HAS_NUMBA = False
+
+    def njit(*args, **kwargs):
+        def _wrap(fn):
+            return fn
+        return _wrap
 
 _I3 = np.eye(3, dtype=float)
 _I6 = np.eye(6, dtype=float)
@@ -180,6 +192,157 @@ def maj_opm(
 # ---------------------------------------------------------------------------
 
 
+@njit(cache=True)
+def _boucle_ekf_6(
+    t_arr: np.ndarray,
+    B_fg_cal: np.ndarray,
+    B_opm_arr: np.ndarray,
+    sat_arr: np.ndarray,
+    x0: np.ndarray,
+    P0: np.ndarray,
+    sigma_fg: float,
+    sigma_opm: float,
+    sigma_B_rw: float,
+    sigma_derive_b: float,
+    sigma_B0: float,
+    seuil_d2: float,
+    seuil_saut_dt: float,
+):
+    n = t_arr.shape[0]
+    I3 = np.eye(3, dtype=np.float64)
+    I6 = np.eye(6, dtype=np.float64)
+    H_fg = np.zeros((3, 6), dtype=np.float64)
+    H_fg[:, 0:3] = I3
+    H_fg[:, 3:6] = I3
+    R_fg = (sigma_fg * sigma_fg) * I3
+    var_opm = sigma_opm * sigma_opm
+    var_B0 = sigma_B0 * sigma_B0
+    q_B = sigma_B_rw * sigma_B_rw
+    q_b = sigma_derive_b * sigma_derive_b
+
+    x = x0.copy()
+    P = P0.copy()
+
+    x_filt = np.empty((n, 6), dtype=np.float64)
+    P_filt = np.empty((n, 6, 6), dtype=np.float64)
+    x_pred = np.empty((n, 6), dtype=np.float64)
+    P_pred = np.empty((n, 6, 6), dtype=np.float64)
+    F_hist = np.empty((n, 6, 6), dtype=np.float64)
+    opm_utilise = np.zeros(n, dtype=np.bool_)
+    d2_mahalanobis = np.full(n, np.nan, dtype=np.float64)
+    saut_ligne = np.zeros(n, dtype=np.bool_)
+
+    for k in range(n):
+        if k == 0:
+            F_k = I6.copy()
+            x_p = x.copy()
+            P_p = P.copy()
+        else:
+            dt = float(t_arr[k] - t_arr[k - 1])
+            if dt > seuil_saut_dt:
+                saut_ligne[k] = True
+                F_k = I6.copy()
+                b_prev = x[3:6].copy()
+                P_bb = P[3:6, 3:6] + (q_b * dt) * I3
+
+                x_p = np.zeros(6, dtype=np.float64)
+                if math.isfinite(B_fg_cal[k, 0]) and math.isfinite(B_fg_cal[k, 1]) and math.isfinite(B_fg_cal[k, 2]):
+                    x_p[0:3] = B_fg_cal[k] - b_prev
+                else:
+                    x_p[0:3] = x[0:3]
+                x_p[3:6] = b_prev
+
+                P_p = np.zeros((6, 6), dtype=np.float64)
+                P_p[0:3, 0:3] = var_B0 * I3
+                P_p[3:6, 3:6] = P_bb
+            else:
+                F_k = I6.copy()
+                x_p = x.copy()
+                P_p = P.copy()
+                for i in range(3):
+                    P_p[i, i] += q_B * dt
+                    P_p[i + 3, i + 3] += q_b * dt
+                P_p = 0.5 * (P_p + P_p.T)
+
+        x_pred[k] = x_p
+        P_pred[k] = P_p
+        F_hist[k] = F_k
+
+        x = x_p
+        P = P_p
+
+        # Mise à jour Fluxgate
+        if math.isfinite(B_fg_cal[k, 0]) and math.isfinite(B_fg_cal[k, 1]) and math.isfinite(B_fg_cal[k, 2]):
+            y_fg = B_fg_cal[k] - (x[0:3] + x[3:6])
+            HP = np.ascontiguousarray(P[0:3, :] + P[3:6, :])
+            S_fg = np.ascontiguousarray(HP[:, 0:3] + HP[:, 3:6] + R_fg)
+            K_fg = np.linalg.solve(S_fg, HP).T
+            x = x + K_fg @ y_fg
+            IKH_fg = I6 - K_fg @ H_fg
+            P = IKH_fg @ P @ IKH_fg.T + K_fg @ R_fg @ K_fg.T
+            P = 0.5 * (P + P.T)
+
+        # Mise à jour OPM avec gating chi²
+        z_opm = float(B_opm_arr[k])
+        if (not sat_arr[k]) and math.isfinite(z_opm) and z_opm > 0.0:
+            r = math.sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2])
+            if r >= 1e-9:
+                u = np.empty(3, dtype=np.float64)
+                u[0] = x[0] / r
+                u[1] = x[1] / r
+                u[2] = x[2] / r
+                P_sub = np.ascontiguousarray(P[:, 0:3])
+                PHt = P_sub @ u
+                S_o = float(u[0] * PHt[0] + u[1] * PHt[1] + u[2] * PHt[2] + var_opm)
+                y_o = z_opm - r
+                d2 = (y_o * y_o) / S_o
+                d2_mahalanobis[k] = d2
+                if d2 <= seuil_d2:
+                    K_o = PHt / S_o
+                    x = x + K_o * y_o
+                    H_row = np.zeros(6, dtype=np.float64)
+                    H_row[0:3] = u
+                    IKH_o = I6 - np.outer(K_o, H_row)
+                    P = IKH_o @ P @ IKH_o.T + var_opm * np.outer(K_o, K_o)
+                    P = 0.5 * (P + P.T)
+                    opm_utilise[k] = True
+
+        x_filt[k] = x
+        P_filt[k] = P
+
+    return x_filt, P_filt, x_pred, P_pred, F_hist, opm_utilise, d2_mahalanobis, saut_ligne
+
+
+@njit(cache=True)
+def _boucle_rts_6(
+    x_filt: np.ndarray,
+    P_filt: np.ndarray,
+    x_pred: np.ndarray,
+    P_pred: np.ndarray,
+    F_hist: np.ndarray,
+    saut_ligne: np.ndarray,
+):
+    n = x_filt.shape[0]
+    F_saut = np.zeros((6, 6), dtype=np.float64)
+    F_saut[3, 3] = 1.0
+    F_saut[4, 4] = 1.0
+    F_saut[5, 5] = 1.0
+
+    x_s = x_filt.copy()
+    P_s = P_filt.copy()
+
+    for k in range(n - 2, -1, -1):
+        F_eff = F_saut if saut_ligne[k + 1] else F_hist[k + 1]
+        P_pred_k1 = np.ascontiguousarray(P_pred[k + 1])
+        rhs = np.ascontiguousarray(F_eff @ P_filt[k])
+        G = np.linalg.solve(P_pred_k1, rhs).T
+        x_s[k] = x_filt[k] + G @ (x_s[k + 1] - x_pred[k + 1])
+        P_k = P_filt[k] + G @ (P_s[k + 1] - P_pred_k1) @ G.T
+        P_s[k] = 0.5 * (P_k + P_k.T)
+
+    return x_s, P_s
+
+
 def filtrer_kalman_hybride(
     t_s: np.ndarray,
     B_fg: np.ndarray,
@@ -193,9 +356,9 @@ def filtrer_kalman_hybride(
     if params is None:
         params = ParametresKalman()
 
-    t_arr = np.asarray(t_s, dtype=float)
-    B_fg_arr = np.asarray(B_fg, dtype=float)
-    B_opm_arr = np.asarray(B_opm, dtype=float)
+    t_arr = np.ascontiguousarray(t_s, dtype=np.float64)
+    B_fg_arr = np.asarray(B_fg, dtype=np.float64)
+    B_opm_arr = np.ascontiguousarray(B_opm, dtype=np.float64)
 
     if t_arr.ndim != 1 or t_arr.shape[0] < 1:
         raise ValueError(f"t_s doit être 1D non vide, reçu {t_arr.shape}.")
@@ -208,13 +371,16 @@ def filtrer_kalman_hybride(
         raise ValueError(f"B_opm doit être de shape ({n},), reçu {B_opm_arr.shape}.")
 
     if atomique_sature is not None:
-        sat_arr = np.asarray(atomique_sature, dtype=bool)
+        sat_arr = np.ascontiguousarray(atomique_sature, dtype=np.bool_)
         if sat_arr.shape != (n,):
             raise ValueError(f"atomique_sature doit être de shape ({n},), reçu {sat_arr.shape}.")
     else:
-        sat_arr = None
+        sat_arr = np.zeros(n, dtype=np.bool_)
 
-    B_fg_cal = appliquer_calibration(B_fg_arr, cal.L, cal.b0) if cal is not None else B_fg_arr.copy()
+    B_fg_cal = np.ascontiguousarray(
+        appliquer_calibration(B_fg_arr, cal.L, cal.b0) if cal is not None else B_fg_arr,
+        dtype=np.float64,
+    )
 
     valides_fg = np.flatnonzero(np.all(np.isfinite(B_fg_cal), axis=1))
     if valides_fg.size == 0:
@@ -227,67 +393,28 @@ def filtrer_kalman_hybride(
         else (1.0 if cal is not None else 20.0)
     )
 
-    x = np.zeros(6, dtype=float)
-    x[0:3] = B_fg_init
+    x0 = np.zeros(6, dtype=np.float64)
+    x0[0:3] = B_fg_init
 
-    P = np.zeros((6, 6), dtype=float)
-    P[0:3, 0:3] = (params.sigma_B0_nT ** 2) * _I3
-    P[3:6, 3:6] = (sigma_b0 ** 2) * _I3
+    P0 = np.zeros((6, 6), dtype=np.float64)
+    P0[0:3, 0:3] = (params.sigma_B0_nT ** 2) * _I3
+    P0[3:6, 3:6] = (sigma_b0 ** 2) * _I3
 
-    x_filt = np.empty((n, 6), dtype=float)
-    P_filt = np.empty((n, 6, 6), dtype=float)
-    x_pred = np.empty((n, 6), dtype=float)
-    P_pred = np.empty((n, 6, 6), dtype=float)
-    F_hist = np.empty((n, 6, 6), dtype=float)
-    opm_utilise = np.zeros(n, dtype=bool)
-    d2_mahalanobis = np.full(n, np.nan, dtype=float)
-    saut_ligne = np.zeros(n, dtype=bool)
-
-    for k in range(n):
-        if k == 0:
-            F_k = _I6.copy()
-            x_p = x.copy()
-            P_p = P.copy()
-        else:
-            dt = float(t_arr[k] - t_arr[k - 1])
-            if dt > params.seuil_saut_dt_s:
-                saut_ligne[k] = True
-                F_k = _I6.copy()
-                b_prev = x[3:6].copy()
-                P_bb = P[3:6, 3:6] + (params.sigma_derive_b ** 2) * dt * _I3
-
-                x_p = np.zeros(6, dtype=float)
-                if np.all(np.isfinite(B_fg_cal[k])):
-                    x_p[0:3] = B_fg_cal[k] - b_prev
-                else:
-                    x_p[0:3] = x[0:3]
-                x_p[3:6] = b_prev
-
-                P_p = np.zeros((6, 6), dtype=float)
-                P_p[0:3, 0:3] = (params.sigma_B0_nT ** 2) * _I3
-                P_p[3:6, 3:6] = P_bb
-            else:
-                x_p, P_p, F_k = predire(x, P, dt, params)
-
-        x_pred[k] = x_p
-        P_pred[k] = P_p
-        F_hist[k] = F_k
-
-        x, P = maj_fluxgate(x_p, P_p, B_fg_cal[k], params.sigma_fg_nT)
-        sature_k = False if sat_arr is None else bool(sat_arr[k])
-        x, P, utilise_k, d2_k = maj_opm(
-            x,
-            P,
-            float(B_opm_arr[k]),
-            sature_k,
-            params.sigma_opm_nT,
-            params.seuil_mahalanobis_sq,
-        )
-
-        x_filt[k] = x
-        P_filt[k] = P
-        opm_utilise[k] = utilise_k
-        d2_mahalanobis[k] = d2_k
+    x_filt, P_filt, x_pred, P_pred, F_hist, opm_utilise, d2_mahalanobis, saut_ligne = _boucle_ekf_6(
+        t_arr,
+        B_fg_cal,
+        B_opm_arr,
+        sat_arr,
+        x0,
+        P0,
+        float(params.sigma_fg_nT),
+        float(params.sigma_opm_nT),
+        float(params.sigma_B_rw),
+        float(params.sigma_derive_b),
+        float(params.sigma_B0_nT),
+        float(params.seuil_mahalanobis_sq),
+        float(params.seuil_saut_dt_s),
+    )
 
     B_est = x_filt[:, 0:3].copy()
     module_est = np.linalg.norm(B_est, axis=1)
@@ -311,16 +438,14 @@ def filtrer_kalman_hybride(
 
 def lisseur_rts(res: ResultatKalman) -> ResultatRTS:
     """Passe rétrograde de Rauch-Tung-Striebel (post-traitement sans retard causal)."""
-    n = int(res.t_s.shape[0])
-    x_s = res.x_filt.copy()
-    P_s = res.P_filt.copy()
-
-    for k in range(n - 2, -1, -1):
-        F_eff = _F_SAUT if res.saut_ligne[k + 1] else res.F_hist[k + 1]
-        G = np.linalg.solve(res.P_pred[k + 1], F_eff @ res.P_filt[k]).T
-        x_s[k] = res.x_filt[k] + G @ (x_s[k + 1] - res.x_pred[k + 1])
-        P_k = res.P_filt[k] + G @ (P_s[k + 1] - res.P_pred[k + 1]) @ G.T
-        P_s[k] = 0.5 * (P_k + P_k.T)
+    x_s, P_s = _boucle_rts_6(
+        np.ascontiguousarray(res.x_filt, dtype=np.float64),
+        np.ascontiguousarray(res.P_filt, dtype=np.float64),
+        np.ascontiguousarray(res.x_pred, dtype=np.float64),
+        np.ascontiguousarray(res.P_pred, dtype=np.float64),
+        np.ascontiguousarray(res.F_hist, dtype=np.float64),
+        np.ascontiguousarray(res.saut_ligne, dtype=np.bool_),
+    )
 
     B_est = x_s[:, 0:3].copy()
     module_est = np.linalg.norm(B_est, axis=1)

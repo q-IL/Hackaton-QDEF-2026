@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from campagne_capteurs import d_champ, d_nv, d_atomique, _fusion, simuler as simuler_paire
-from fluxgate import avancer_etat_fluxgate, init_fluxgate, mesurer_fluxgate
+from fluxgate import avancer_etat_fluxgate, init_fluxgate, mesurer_fluxgate, mesurer_fluxgate_serie
 
 
 d_fluxgate = dict(
@@ -74,18 +74,22 @@ def simuler(champ=None, atomique=None, nv=None, fluxgate=None):
         source = np.asarray([(p.t_s, *p.position_m) for p in points])
         if source.shape != commun.shape or not np.allclose(source, commun, atol=1e-9, rtol=0):
             raise ValueError(f"Fluxgate désynchronisé sur la ligne {ident}.")
-        for idx, p in zip(indices, points):
-            if f["continuer_etat"] and t_prec is not None and p.t_s - t_prec > 1.5 * dt:
-                avancer_etat_fluxgate(etat, (p.t_s - t_prec) - dt, b_pink=f["b_pink"], k_rw=f["k_rw"])
-            dT = (
-                float(f["delta_T"](p.t_s))
-                if callable(f["delta_T"])
-                else float(f["delta_T"] + f["derive_T_K_par_s"] * (p.t_s - t_debut))
-            )
-            deltas_T[idx] = dT
-            b_t = np.asarray(p.B_corps_nT if f["repere"] == "corps" else p.B_nT) * 1e-9
-            champs[idx] = np.asarray(mesurer_fluxgate(dt, *b_t, delta_T=dT, etat=etat, **lecture)) * 1e9
-            t_prec = p.t_s
+        t_ligne = np.asarray([p.t_s for p in points], dtype=float)
+        if f["continuer_etat"] and t_prec is not None and t_ligne[0] - t_prec > 1.5 * dt:
+            avancer_etat_fluxgate(etat, (t_ligne[0] - t_prec) - dt, b_pink=f["b_pink"], k_rw=f["k_rw"])
+        if callable(f["delta_T"]):
+            dT_ligne = np.asarray([float(f["delta_T"](t_val)) for t_val in t_ligne], dtype=float)
+        else:
+            dT_ligne = float(f["delta_T"]) + float(f["derive_T_K_par_s"]) * (t_ligne - t_debut)
+        deltas_T[indices] = dT_ligne
+        b_t_ligne = np.asarray(
+            [p.B_corps_nT if f["repere"] == "corps" else p.B_nT for p in points],
+            dtype=float,
+        ) * 1e-9
+        champs[indices] = mesurer_fluxgate_serie(
+            dt, b_t_ligne, dT_ligne, etat=etat, **lecture
+        ) * 1e9
+        t_prec = float(t_ligne[-1])
     table[colonnes] = champs
     table["module_fluxgate_nT"] = np.linalg.norm(champs, axis=1)
     table["delta_T_K"] = deltas_T
