@@ -596,8 +596,7 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
                reference_vect_nt=None, avec_dates=False):
     """Renvoie le Bz absolu reconstruit en nT, dans l’ordre des lignes et des fenêtres.
 
-    Une table chronologique de scénario utilise t et Bx_corps, By_corps, Bz_corps.
-    Les anciens appels restent possibles : lignes accepte le triplet (lignes, carte, positions_mines) de champ_par_ligne,
+    lignes accepte le triplet (lignes, carte, positions_mines) de champ_par_ligne,
     sa liste de lignes seule, ou [une_ligne]. Seules les mesures horodatées
     alimentent le capteur. Le champ B_nT inclut déjà la contribution du sol.
     Chaque mesure fournit t_s (s) et B_nT (Bx, By, Bz en nT, moteur déjà inclus).
@@ -654,15 +653,11 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
     generateur = np.random.default_rng(rng)
     resultat = []
     dates_fin = []
-    if hasattr(lignes, "columns"):
-        series = [(lignes["t"].to_numpy(), lignes[["Bx_corps", "By_corps", "Bz_corps"]].to_numpy())]
-    else:
-        series = ((np.asarray([m.t_s for m in ligne]), np.asarray([m.B_nT for m in ligne]))
-                  for ligne in lignes if len(ligne) >= 2)
-    for dates, champ in series:
-        if len(dates) < 2:
+    for ligne in lignes:
+        if len(ligne) < 2:
             continue
-        temps = dates - dates[0]
+        temps = np.array([m.t_s for m in ligne], dtype=float)
+        temps -= temps[0]
         if not np.isfinite(temps).all() or np.any(np.diff(temps) <= 0):
             raise ValueError("Les dates doivent être finies et croissantes sur chaque ligne.")
         nb = int(np.floor((temps[-1] + 1e-12 - tirs.fenetre_s) / periode)) + 1
@@ -670,12 +665,13 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
             continue
         fenetres = np.arange(nb) * periode
         if proportion is None:
-            bz = champ[:, 2]
+            bz = np.array([m.B_nT[2] for m in ligne], dtype=float)
             acquisition = simuler(bz, fs, tirs, cal, generateur, reference_nt=reference,
                                   bruit_comptage=p["avec_comptage"], temps_s=temps,
                                   fenetres_s=fenetres)
             residu = estimer(acquisition["photons"], tirs, cal)
         else:
+            champ = np.array([m.B_nT for m in ligne], dtype=float)
             acquisition = fluorescence_imparfaite(
                 methode, champ, fs, N_nv, proportion, generateur,
                 bruit_comptage=p["avec_comptage"], fenetres_s=fenetres, temps_s=temps,
@@ -694,5 +690,5 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
         resultat.extend((reference + residu).tolist())
         if avec_dates:
             # Date effective de fin, issue des fenêtres réellement simulées.
-            dates_fin.extend(dates[0] + acquisition["t"] + tirs.fenetre_s)
+            dates_fin.extend(ligne[0].t_s + acquisition["t"] + tirs.fenetre_s)
     return (np.asarray(dates_fin), resultat) if avec_dates else resultat

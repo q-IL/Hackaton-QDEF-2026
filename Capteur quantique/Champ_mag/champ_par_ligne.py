@@ -1,4 +1,16 @@
-"""Champ spatial, annotations et table chronologique du vol, virages inclus."""
+"""
+champ_par_ligne.py — Extraction du champ magnétique simulé, ligne par ligne.
+
+À placer dans le même dossier que scenario.py, champ.py, mines.py et
+trajectoire.py. Aucun calcul ni affichage n'est lancé à l'import.
+
+Usage :
+    from champ_par_ligne import champ_par_ligne, REGLAGES
+    lignes, carte, positions = champ_par_ligne(REGLAGES, pt=False)
+    e = lignes[0][0]  # première mesure de la première ligne
+    print(e.B_nT, e.position_m, e.t_s)
+"""
+
 from typing import NamedTuple
 
 import numpy as np
@@ -22,6 +34,22 @@ REGLAGES = {
     "sigma_sol_nT": 2.0,   # Écart-type géologique à la hauteur de référence
     "seed_sol": None,      # Dérivée de la graine du terrain si non imposée
 }
+
+
+class MesureChamp(NamedTuple):
+    """Tuple nommé : une mesure du champ en une position et à un instant."""
+    B_nT: tuple[float, float, float]        # Bx, By, Bz : champ total (nT)
+    position_m: tuple[float, float, float]  # x, y, z (m)
+    t_s: float                            # temps absolu depuis le début (s)
+    B_total_nT: float                    # norme du champ total (nT)
+    dB_total_nT: float                   # anomalie scalaire (nT)
+    ligne: int                           # identifiant de la ligne
+    cap_deg: float                       # cap du capteur (degrés)
+    seed: int                            # graine effective du terrain
+    B_corps_nT: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    attitude_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    attitude_vraie_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    demi_tour: bool = False
 
 
 class CarteChamp(NamedTuple):
@@ -51,13 +79,37 @@ def _carte_champ(terrain, p, pas):
 
 
 def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05, types_imposes=None, avec_annotations=False):
-    """Renvoie la série native du scénario, la carte statique et les positions ou annotations.
+    """
+    Calcule le champ magnétique via scenario.generer_scenario, puis organise
+    les mesures dans une liste de listes de tuples nommés.
 
-    La série conserve les coordonnées vraies et mesurées, les attitudes, le champ
-    dans les deux repères et le marqueur demi_tour. Le premier point est déjà à h.
+    Paramètres
+    ----------
+    REGLAGES : dict
+        Paramètres de generer_scenario. Les clés omises prennent les valeurs
+        par défaut de scenario.py. Le dictionnaire fourni n'est pas modifié.
+    pt : bool
+        False : aucun graphique, True : affichage des cartes et d'un profil.
+
+    Retour
+    ------
+    lignes : list[list[MesureChamp]]
+        lignes[k][j] est la j-ième mesure de la k-ième ligne de vol.
+        Les lignes et les points sont conservés dans l'ordre d'acquisition
+        du serpentin. Les demi-tours ne sont pas échantillonnés : le temps
+        t_s présente donc un saut entre deux lignes.
+        B_nT est le champ vectoriel TOTAL, et non l'anomalie vectorielle.
+        dB_total_nT = ||B|| - ||B0|| est une anomalie scalaire, pas Bz.
+
+    carte : CarteChamp
+        Carte statique objets + fond terrestre + sol, au pas pas_carte_m (m).
+        Les variations temporelles restent dans les mesures du vol.
+    positions : ndarray de forme (nombre_de_mines, 3)
+        Coordonnées exactes (x, y, z) en mètres, z négatif sous la surface.
+
+    Aucun fichier n'est écrit par cette fonction.
     """
     reglages = dict(REGLAGES)
-    reglages.setdefault("mesure_demi_tours", True)
     # Une graine explicite permet de reproduire un tirage même si seed=None.
     if "seed" in reglages and reglages["seed"] is None:
         reglages["seed"] = int(np.random.SeedSequence().entropy)
@@ -72,6 +124,45 @@ def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05, types_imposes=None,
     if types_imposes is not None:
         reglages["types_imposes"] = types_imposes
     serie, terrain, p = generer_scenario(**reglages)
+    seed = int(p["seed"])
+
+    lignes = []
+    colonnes = [
+        "Bx", "By", "Bz", "x", "y", "z", "t",
+        "B_total", "dB_total", "ligne", "cap",
+        "Bx_corps", "By_corps", "Bz_corps",
+        "roulis_deg", "tangage_deg", "lacet_deg",
+        "roulis_vrai_deg", "tangage_vrai_deg", "lacet_vrai_deg",
+        "demi_tour",
+    ]
+
+    # sort=False : ne pas modifier l'ordre du parcours.
+    # Trier chaque groupe par t garantit l'ordre des mesures, y compris
+    # sur les lignes parcourues en sens inverse.
+    for _, groupe in serie.groupby("ligne", sort=False):
+        groupe = groupe.sort_values("t", kind="stable")
+        mesures = []
+        for (
+            bx, by, bz, x, y, z, t, norme, anomalie, k, cap,
+            bxc, byc, bzc, roulis, tangage, lacet,
+            roulis_v, tangage_v, lacet_v, demi_tour,
+        ) in groupe[colonnes].itertuples(index=False, name=None):
+            mesures.append(MesureChamp(
+                B_nT=(float(bx), float(by), float(bz)),
+                position_m=(float(x), float(y), float(z)),
+                t_s=float(t),
+                B_total_nT=float(norme),
+                dB_total_nT=float(anomalie),
+                ligne=int(k),
+                cap_deg=float(cap),
+                seed=seed,
+                B_corps_nT=(float(bxc), float(byc), float(bzc)),
+                attitude_deg=(float(roulis), float(tangage), float(lacet)),
+                attitude_vraie_deg=(float(roulis_v), float(tangage_v), float(lacet_v)),
+                demi_tour=bool(demi_tour),
+            ))
+        lignes.append(mesures)
+
     carte = _carte_champ(terrain, p, pas_carte_m)
     positions = terrain.loc[terrain["mine"], ["x", "y", "z"]].to_numpy(dtype=float)
     if pt:
@@ -80,8 +171,8 @@ def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05, types_imposes=None,
     if avec_annotations:
         objets = terrain[["id", "type", "mine", "x", "y", "z"]].copy()
         objets["categorie"] = np.where(objets["mine"], "mine", "parasite_magnetique")
-        return serie, carte, objets
-    return serie, carte, positions
+        return lignes, carte, objets
+    return lignes, carte, positions
 
 
 def _afficher(serie, terrain, p, carte):
@@ -92,7 +183,10 @@ def _afficher(serie, terrain, p, carte):
     A = carte.B_total_nT - p["F_nT"]
     lim = max(float(np.percentile(np.abs(A), 99.5)), 1e-12)
 
-    i_max = serie["dB_total"].abs().idxmax()
+    if "demi_tour" in serie.columns and (~serie["demi_tour"]).any():
+        i_max = serie.loc[~serie["demi_tour"], "dB_total"].abs().idxmax()
+    else:
+        i_max = serie["dB_total"].abs().idxmax()
     ligne_max = serie.loc[i_max, "ligne"]
     une_ligne = serie[serie["ligne"] == ligne_max]
 
@@ -145,5 +239,6 @@ def _afficher(serie, terrain, p, carte):
 
 
 if __name__ == "__main__":
-    trajectoire, carte, positions = champ_par_ligne(REGLAGES, pt=True)
-    print(trajectoire.head())
+    lignes, carte, positions = champ_par_ligne(REGLAGES, pt=True)
+    print(f"{len(lignes)} lignes, {sum(map(len, lignes))} mesures")
+    print("Première mesure :", lignes[0][0])
