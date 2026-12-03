@@ -20,7 +20,16 @@ from scenario import (generer_scenario, sauvegarder, carte_anomalie, changer_niv
 REGLAGES = {
     "zone": [0, 10, 0, 10],   # (xmin, xmax, ymin, ymax) en m
     "n_mines": 4,
-    "n_debris": 3,
+    # Scénario principal : mines métalliques seulement. Ajouter "M19" (métal minimal, presque
+    # invisible) pour le scénario « limite » ; "M19_test" = objet de Lee & Lee, à ne pas utiliser.
+    "types_mines": ["M15", "M16"],
+    # Débris : beaucoup plus nombreux que les mines sur un vrai terrain
+    "n_debris": 40,
+    "proportions_debris": {"eclat": 0.70, "debris_moyen": 0.25, "gros_debris": 0.05},
+    "espacement_debris": 0.2,      # distance minimale entre un débris et tout autre objet, en m
+    "regroupement_debris": False,  # True : débris regroupés autour de points d'impact
+    "n_impacts": 3,                # nombre de points d'impact (si regroupement)
+    "rayon_impact": 1.5,           # dispersion autour de chaque impact, en m (si regroupement)
     "h": 1.0,                 # hauteur du capteur, en m
     "v": 1.0,                 # vitesse, en m/s
     "fs": 250.0,              # fréquence d'échantillonnage, en Hz
@@ -47,7 +56,7 @@ REGLAGES = {
     "tau_pulsations_s": 60.0,      # micropulsations : durée typique, en s
     "fs_base": 1.0,                # fréquence de la station de base, en Hz
     "sigma_base_nT": 0.01,         # bruit propre de la station de base, en nT
-    "seed": 3,                # même graine → même terrain
+    "seed": 17,               # même graine → même terrain
     "seed_vol": 0,            # même graine → mêmes incertitudes de vol
     "seed_sol": 0,            # même graine → même carte de sol
     "seed_externe": 0,        # même graine → mêmes micropulsations
@@ -66,7 +75,10 @@ if NIVEAU_SOL_APRES_COUP is not None:
     serie, p = changer_niveau_sol(serie, p, NIVEAU_SOL_APRES_COUP)
 
 print("=== Terrain (vérité) ===")
-print(terrain[["id", "type", "mine", "x", "y", "profondeur", "Q"]].round(2).to_string(index=False))
+print(terrain.loc[terrain["mine"], ["id", "type", "x", "y", "profondeur", "profondeur_centre", "Q"]]
+      .round(3).to_string(index=False))
+print("(profondeur : jusqu'au dessus de la mine ; profondeur_centre : centre magnétique, où est le dipôle)")
+print("Débris :", ", ".join(f"{n} {t}" for t, n in terrain.loc[~terrain["mine"], "type"].value_counts().items()))
 print("\n=== Vol ===")
 print(f"{len(serie)} mesures sur {serie['ligne'].nunique()} lignes, durée {serie['t'].iloc[-1]:.0f} s")
 print(f"Anomalie mesurée : de {serie['dB_total'].min():.1f} à {serie['dB_total'].max():.1f} nT")
@@ -105,9 +117,12 @@ ax_profil = fig.add_subplot(grille[1, :])
 
 # a) Carte vue d'en haut, avec les objets
 im = ax_carte.pcolormesh(X, Y, A, cmap="RdBu_r", vmin=-lim, vmax=lim, shading="auto")
-mines, debris = terrain[terrain["mine"]], terrain[~terrain["mine"]]
+mines = terrain[terrain["mine"]]
 ax_carte.scatter(mines["x"], mines["y"], marker="x", c="k", s=60, label="mines")
-ax_carte.scatter(debris["x"], debris["y"], marker="+", c="0.3", s=60, label="débris")
+for famille, nom, taille in [("eclat", "éclats", 6), ("debris_moyen", "débris moyens", 18),
+                             ("gros_debris", "gros débris", 45)]:
+    d = terrain[terrain["type"] == famille]
+    ax_carte.scatter(d["x"], d["y"], marker="+", c="0.3", s=taille, label=nom)
 ax_carte.set_title(f"Carte de l'anomalie à h = {p['h']} m")
 ax_carte.legend(loc="upper right", fontsize=8)
 
