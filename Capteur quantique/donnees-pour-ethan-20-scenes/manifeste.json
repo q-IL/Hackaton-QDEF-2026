@@ -1,0 +1,252 @@
+{
+  "description": "Vérités terrain synthétiques pour Ethan, 40 mines et des débris par scène.",
+  "totaux": {
+    "scenes": 20,
+    "mines": 800,
+    "debris": 310,
+    "sans_mine": 0
+  },
+  "colonnes": [
+    "id",
+    "type",
+    "famille",
+    "mine",
+    "x",
+    "y",
+    "profondeur",
+    "z",
+    "Q",
+    "mx",
+    "my",
+    "mz",
+    "mx_ind",
+    "my_ind",
+    "mz_ind",
+    "mx_rem",
+    "my_rem",
+    "mz_rem"
+  ],
+  "format": {
+    "encodage": "UTF-8",
+    "separateur": ",",
+    "separateur_decimal": ".",
+    "precision": "6 chiffres significatifs",
+    "booleens": [
+      "True",
+      "False"
+    ],
+    "identifiant_objet": [
+      "scene",
+      "id"
+    ]
+  },
+  "conventions": {
+    "x": "Est local en mètres",
+    "y": "Nord local en mètres",
+    "z": "Altitude du centre magnétique en mètres",
+    "profondeur": "Profondeur du centre magnétique en mètres, égale à -z",
+    "Q": "Rapport sans unité entre les normes des moments rémanent et induit",
+    "moments": "A·m². Le moment total est la somme des moments induit et rémanent, à l’arrondi du CSV près.",
+    "debris": "Les sous-types du catalogue actuel sont rassemblés sous le libellé debris du format historique."
+  },
+  "simulateur": {
+    "revision_git": "2c1a176a61edddd13bdfae933f0f90c2d8d972e9",
+    "fonction": "Capteur quantique/Champ_mag/mines.py::generer_terrain",
+    "catalogue": "Version présente à la révision Git ci-dessus",
+    "python": "3.12.14",
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "fichiers_sha256": {
+      "Capteur quantique/Champ_mag/mines.py": "478882a7336b18c551c5fb8a1c7833468e86586c40f7045709cd47e46a06d8cf",
+      "Capteur quantique/Champ_mag/champ.py": "6f23e1c565cbfba2ce4a89fc7ccd543efbdd191c2ed782b6fe7a81cd88a91676",
+      "sorties/simulation_verite.csv": "5179927a30b07a2ce8f84ba754feb63f041d025ae2af1398f83f8f801ceb6538",
+      "sorties/simulation_params.json": "e2366bc2e65ab10e3d2f237403ac3e2a6643400febc0654474ab5b5471217b8e"
+    }
+  },
+  "tirage": {
+    "zone_m": [
+      0,
+      10,
+      0,
+      10
+    ],
+    "F_nT": 47000.0,
+    "inclinaison_deg": 62.0,
+    "declinaison_deg": 1.5,
+    "disposition": "aleatoire",
+    "espacement_min_m": 1.0,
+    "facteur_Q": 1.0,
+    "types_mines": [
+      "M15",
+      "M16",
+      "M19"
+    ],
+    "autres_parametres": "Valeurs par défaut de generer_terrain à la révision indiquée.",
+    "graine_terrain": "1860260000 + numéro de scène",
+    "n_mines": 40,
+    "n_debris": "Uniforme entier entre 10 et 20 inclus.",
+    "graine_composition": 2026120320
+  },
+  "scenes": [
+    {
+      "scene": 100001,
+      "chemin": "scene_100001/simulation_verite_1.csv",
+      "graine": 1860360001,
+      "mines": 40,
+      "debris": 17,
+      "sha256": "f3d1c72c7c0ba86838ae076b143f3972691ac66c867e62a2eb4de5fac68395ae"
+    },
+    {
+      "scene": 100002,
+      "chemin": "scene_100002/simulation_verite2.csv",
+      "graine": 1860360002,
+      "mines": 40,
+      "debris": 16,
+      "sha256": "51f5a7c83df007fadaf3c85870f87faa0af91f5b0f5e5d184ff837b14304337b"
+    },
+    {
+      "scene": 100003,
+      "chemin": "scene_100003/simulation_verite3.csv",
+      "graine": 1860360003,
+      "mines": 40,
+      "debris": 13,
+      "sha256": "184dc7812051c9ab2453de3acd0b4426d98a52936e7b33c214e05d70a547ae74"
+    },
+    {
+      "scene": 100004,
+      "chemin": "scene_100004/simulation_verite4.csv",
+      "graine": 1860360004,
+      "mines": 40,
+      "debris": 10,
+      "sha256": "bd98d54a4501499f9c2c85faf0d0cb7f72d2fb34654ad9ae1c320b846653eafa"
+    },
+    {
+      "scene": 100005,
+      "chemin": "scene_100005/simulation_verite5.csv",
+      "graine": 1860360005,
+      "mines": 40,
+      "debris": 14,
+      "sha256": "56daa28053edecb9d5de79817bca40817652b1a7c980cce86621af5eb5b76a05"
+    },
+    {
+      "scene": 100006,
+      "chemin": "scene_100006/simulation_verite6.csv",
+      "graine": 1860360006,
+      "mines": 40,
+      "debris": 14,
+      "sha256": "dcfbabc65de378e6a7196f39fbaf350a2aded232d808095101af665e90d5a49f"
+    },
+    {
+      "scene": 100007,
+      "chemin": "scene_100007/simulation_verite7.csv",
+      "graine": 1860360007,
+      "mines": 40,
+      "debris": 19,
+      "sha256": "d92835c579d5d4f7f5e3a228f23a0dce93b3a069ae7cf17f99fe39259cecda19"
+    },
+    {
+      "scene": 100008,
+      "chemin": "scene_100008/simulation_verite8.csv",
+      "graine": 1860360008,
+      "mines": 40,
+      "debris": 16,
+      "sha256": "f7faf9ec5d8a497f570fb47b8f639bd1a6965b6dde6d047e27292c8afb9cec1a"
+    },
+    {
+      "scene": 100009,
+      "chemin": "scene_100009/simulation_verite9.csv",
+      "graine": 1860360009,
+      "mines": 40,
+      "debris": 19,
+      "sha256": "0486ca338d57612dcb2ee3411d926d5c86cd207c60c7db2d5b79f0062cc88466"
+    },
+    {
+      "scene": 100010,
+      "chemin": "scene_100010/simulation_verite10.csv",
+      "graine": 1860360010,
+      "mines": 40,
+      "debris": 14,
+      "sha256": "1226c851a5e74eb00b1acbe6e2183f917cb689adea8370d785f29a3605d84bfb"
+    },
+    {
+      "scene": 100011,
+      "chemin": "scene_100011/simulation_verite11.csv",
+      "graine": 1860360011,
+      "mines": 40,
+      "debris": 17,
+      "sha256": "81169daa8e25c6cd4a25cad4cf81a79c8f5768cf5a9c324b52013b454b8ec7c3"
+    },
+    {
+      "scene": 100012,
+      "chemin": "scene_100012/simulation_verite12.csv",
+      "graine": 1860360012,
+      "mines": 40,
+      "debris": 16,
+      "sha256": "7dbf84539c6aea7e971c5f38e6b211c7a2be7d01173b71c01f4aa198f0ba30c9"
+    },
+    {
+      "scene": 100013,
+      "chemin": "scene_100013/simulation_verite13.csv",
+      "graine": 1860360013,
+      "mines": 40,
+      "debris": 18,
+      "sha256": "bc58e4fe415820df673a3b0a0e94420a467bdfd536d169c655601143bfc61af3"
+    },
+    {
+      "scene": 100014,
+      "chemin": "scene_100014/simulation_verite14.csv",
+      "graine": 1860360014,
+      "mines": 40,
+      "debris": 15,
+      "sha256": "02fda6463268ddc6a182752a8755fd8a99bf82d2b143dd7c30aba05a2c63aa69"
+    },
+    {
+      "scene": 100015,
+      "chemin": "scene_100015/simulation_verite15.csv",
+      "graine": 1860360015,
+      "mines": 40,
+      "debris": 12,
+      "sha256": "175b2b96cd9d9cdca31cbee0ec8f20b461f12275c9595c298fc966113f813996"
+    },
+    {
+      "scene": 100016,
+      "chemin": "scene_100016/simulation_verite16.csv",
+      "graine": 1860360016,
+      "mines": 40,
+      "debris": 10,
+      "sha256": "4c7b912a19e4ed62623d4cd86778d83893a564cc79088dbba2f80d2d04d360d7"
+    },
+    {
+      "scene": 100017,
+      "chemin": "scene_100017/simulation_verite17.csv",
+      "graine": 1860360017,
+      "mines": 40,
+      "debris": 18,
+      "sha256": "d4f991b57f63dfb975b550f468408d335f6e22e12b792bc941cd6d089431bf98"
+    },
+    {
+      "scene": 100018,
+      "chemin": "scene_100018/simulation_verite18.csv",
+      "graine": 1860360018,
+      "mines": 40,
+      "debris": 18,
+      "sha256": "a6cdb29daa8b0f936f00c292406c615b3b7a7ce370645b8b4218b3b839b92526"
+    },
+    {
+      "scene": 100019,
+      "chemin": "scene_100019/simulation_verite19.csv",
+      "graine": 1860360019,
+      "mines": 40,
+      "debris": 18,
+      "sha256": "69dbce954f386b7698eaa2a18be141bc634f9f87f6a64fb9512be4651e491e84"
+    },
+    {
+      "scene": 100020,
+      "chemin": "scene_100020/simulation_verite20.csv",
+      "graine": 1860360020,
+      "mines": 40,
+      "debris": 16,
+      "sha256": "eba4b95a777e8e12dfceb0d6a92fcf982137702018e352c74bd63faf3ff2191c"
+    }
+  ]
+}
