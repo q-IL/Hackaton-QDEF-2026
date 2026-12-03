@@ -12,12 +12,12 @@ import pandas as pd
 
 from campagne_capteurs import d_champ, d_nv, d_atomique, _fusion, simuler as simuler_paire
 from scenario import corps_vers_enu
-from fluxgate import echauffement, init_fluxgate, mesurer_fluxgate
+from fluxgate import mesurer_fluxgate
 
 
 d_fluxgate = dict(
     delta_T_inf=2., tau_thermique_s=180.,  # Échauffement final (K), constante de temps (s)
-    f_min=1.e-4, f_max=20., n_poles=12,  # Bande du bruit rose (Hz), nombre de pôles
+    f_min=1.e-4, f_max=20.,  # Bande du bruit rose synthétisé par FFT (Hz)
     b_white=3.e-12, b_pink=3.5e-12, # T/√Hz (bruit rose référencé à 1 Hz)
     k_rw=0.08e-12,                  # Marche aléatoire (T/√s)
     alpha_scale=8.2e-6, alpha_ortho_deg=0.0005,  # 1/K et degrés/K
@@ -32,21 +32,14 @@ def simuler(champ=None, atomique=None, nv=None, fluxgate=None):
     f = _fusion(d_fluxgate, fluxgate or {})
     r = simuler_paire(champ, atomique, nv)
     dt = r["parametres"]["fenetre_s"]
-    if f["b_pink"] and f["f_max"] >= 0.5 / dt:
-        raise ValueError("f_max doit être inférieur à la demi-cadence des lectures fluxgate.")
     table = r["mesures"]
     colonnes = ["Bx_fluxgate_nT", "By_fluxgate_nT", "Bz_fluxgate_nT"]
-    champs = np.empty((len(table), 3))
-    # L'allumage des moteurs et le premier point à hauteur de balayage coïncident.
-    # L'état (dérive et bruit rose) est conservé pendant les virages.
+    # Une seule acquisition, du premier point du balayage au dernier virage inclus.
     temps = table.t_s.to_numpy() - r["trajectoire"].t.iloc[0]
     entree = table[[f"B{axe}_corps_vrai_nT" for axe in "xyz"]].to_numpy() * 1e-9
-    etat = init_fluxgate(f["b_pink"], f["f_min"], f["f_max"], f["n_poles"], f["graine"])
-    lecture = {k: v for k, v in f.items() if k not in ("f_min", "f_max", "n_poles", "graine")}
-    for i, (t, vecteur) in enumerate(zip(temps, entree)):
-        champs[i] = np.asarray(mesurer_fluxgate(t, dt, *vecteur, etat, **lecture)) * 1e9
-    table["delta_T_fluxgate_K"] = [echauffement(t, f["delta_T_inf"], f["tau_thermique_s"])
-                                  for t in temps]
+    champs, temperature = mesurer_fluxgate(temps, dt, entree, **f)
+    champs *= 1e9  # Teslas du modèle vers les nT des sorties de campagne.
+    table["delta_T_fluxgate_K"] = temperature
     # La centrale mesure l'attitude avec sa propre erreur. Elle sert au redressement
     # seulement, après les dérives et le bruit du capteur monté sur le drone.
     table[[f"B{axe}_fluxgate_enu_nT" for axe in "xyz"]] = corps_vers_enu(
