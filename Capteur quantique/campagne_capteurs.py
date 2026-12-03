@@ -102,19 +102,19 @@ def _fusion(defauts, fournis):
     return {**defauts, **fournis}
 
 
-def simuler(champ=None, atomique=None, nv=None):
+def simuler(champ=None, atomique=None, nv=None, *, avec_atomique=True, avec_nv=True):
     """Un tirage. Les dictionnaires partiels surchargent les trois dictionnaires en tête."""
     c = _fusion(d_champ, champ or {})
     a = _fusion(d_atomique, atomique or {})
     n = _fusion(d_nv, nv or {})
-    dt = a["tau_s"]
+    dt = n["budget_s"] if avec_nv and not avec_atomique else a["tau_s"]
     fs = c["fs"]
     if not np.isfinite([dt, fs, n["budget_s"], n["cadence_hz"]]).all() or min(dt, fs) <= 0:
         raise ValueError("Durées et cadences doivent être finies et positives.")
     pas = round(dt * fs)
     if (pas < 1 or not np.isclose(pas, dt * fs, rtol=0, atol=1e-10)
-            or not np.isclose(n["budget_s"], dt, rtol=0, atol=1e-12)
-            or not np.isclose(n["cadence_hz"] * dt, 1., rtol=0, atol=1e-12)):
+            or avec_nv and not np.isclose(n["budget_s"], dt, rtol=0, atol=1e-12)
+            or avec_nv and not np.isclose(n["cadence_hz"] * dt, 1., rtol=0, atol=1e-12)):
         raise ValueError("Il faut tau atomique = budget NV = 1/cadence NV et fs*tau entier >= 1.")
 
     # Tirer la répartition des grosses avant la physique : les étiquettes et les
@@ -155,15 +155,17 @@ def simuler(champ=None, atomique=None, nv=None):
     if not len(dates):
         raise ValueError("Vol trop court pour une fenêtre commune.")
     module = trajectoire.B_total.to_numpy()
-    primitive = integrale_champ(module, fs, a["reference_nt"], temps_s=t)
-    at = lecture_atomique(a["reference_nt"] + np.diff(primitive(bornes)) / dt,
-                          reg, temps_s=dates, fin_fenetre=True)
+    if avec_atomique:
+        primitive = integrale_champ(module, fs, a["reference_nt"], temps_s=t)
+        at = lecture_atomique(a["reference_nt"] + np.diff(primitive(bornes)) / dt,
+                              reg, temps_s=dates, fin_fenetre=True)
     # Réglage NV fixe dans le repère du drone, aligné sur le cap nominal initial.
     fond_corps = enu_vers_corps(fond[None, :], [trajectoire.cap.iloc[0]], [0.], [0.])[0]
-    dates_nv, bz = estimer_bz(trajectoire, methode, optique, alignes, rng=rng_nv,
-                              reference_vect_nt=fond_corps, avec_dates=True)
-    if len(dates_nv) != len(dates) or not np.allclose(dates_nv, dates, atol=1e-9, rtol=0):
-        raise ValueError("Fenêtres atomiques et NV désynchronisées.")
+    if avec_nv:
+        dates_nv, bz = estimer_bz(trajectoire, methode, optique, alignes, rng=rng_nv,
+                                  reference_vect_nt=fond_corps, avec_dates=True)
+        if len(dates_nv) != len(dates) or not np.allclose(dates_nv, dates, atol=1e-9, rtol=0):
+            raise ValueError("Fenêtres atomiques et NV désynchronisées.")
     # Étiquettes discrètes de l'échantillon précédent, interpolation des coordonnées
     # et des composantes aux dates physiques de fin de fenêtre.
     indices = np.searchsorted(t, dates + 1e-12, side="right") - 1
@@ -176,10 +178,12 @@ def simuler(champ=None, atomique=None, nv=None):
         table[cle] = np.rad2deg(np.interp(dates, t, angle))
     for axe in "xyz":
         table[f"B{axe}_corps_vrai_nT"] = np.interp(dates, t, trajectoire[f"B{axe}_corps"])
-    table["module_atomique_brut_nT"] = at
-    table["t_champ_atomique_s"] = dates - retard
-    table["module_atomique_nT"] = np.interp(dates + retard, dates, at, left=np.nan, right=np.nan)
-    table["Bz_nv_nT"] = bz
+    if avec_atomique:
+        table["module_atomique_brut_nT"] = at
+        table["t_champ_atomique_s"] = dates - retard
+        table["module_atomique_nT"] = np.interp(dates + retard, dates, at, left=np.nan, right=np.nan)
+    if avec_nv:
+        table["Bz_nv_nT"] = bz
     table["module_vrai_nT"] = np.interp(dates, t, module)
     table["Bz_vrai_nT"] = np.interp(dates, t, trajectoire.Bz_vrai)  # vertical terrestre
     graines = {k: c[k] for k in ("seed", "seed_sol", "seed_vol", "seed_externe", "seed_attitude")}
@@ -189,7 +193,7 @@ def simuler(champ=None, atomique=None, nv=None):
                   n_mines=len(types), n_M16=petits, n_M15=types.count("M15"), n_M19=types.count("M19"),
                   sigma_sol_nT=c["sigma_sol_nT"], hurst_sol=c["hurst_sol"], vitesse_m_s=c["v"],
                   distance_lignes_m=c["espacement"], pas_entree_m=c["v"]/fs,
-                  pas_mesure_m=c["v"]*dt, fenetre_s=dt, cadence_hz=n["cadence_hz"],
+                  pas_mesure_m=c["v"]*dt, fenetre_s=dt, cadence_hz=1 / dt,
                   N_nv_total=total, N_nv_alignes=alignes, proportion_imparfaits=prop,
                   reference_nv_corps_nT=fond_corps.tolist(), methode_nv=methode, reference_vect_nt=fond.tolist(), champ=c, atomique=a, nv=n)
     return dict(mesures=table, trajectoire=trajectoire, objets=objets,

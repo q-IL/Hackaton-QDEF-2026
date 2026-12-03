@@ -29,8 +29,13 @@ d_fluxgate = dict(
 
 def simuler(champ=None, atomique=None, nv=None, fluxgate=None):
     """Ajoute le fluxgate au tirage existant, sans regénérer le terrain ni les parasites."""
-    f = _fusion(d_fluxgate, fluxgate or {})
     r = simuler_paire(champ, atomique, nv)
+    return ajouter_fluxgate(r, fluxgate)
+
+
+def ajouter_fluxgate(r, fluxgate=None):
+    """Mesure le champ de la trajectoire déjà générée, aux dates communes."""
+    f = _fusion(d_fluxgate, fluxgate or {})
     dt = r["parametres"]["fenetre_s"]
     table = r["mesures"]
     colonnes = ["Bx_fluxgate_nT", "By_fluxgate_nT", "Bz_fluxgate_nT"]
@@ -60,12 +65,21 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
     fraction_vides réserve une fraction de terrains sans mine (les débris y restent présents) (arrondie à l’entier
     le plus proche). Les autres tirages peuvent aussi être vides par hasard.
     """
+    return _campagne(N, variations, graine_campagne, fraction_vides, champ, atomique, nv,
+                     fluxgate, dossier, simuler)
+
+
+def _campagne(N, variations, graine_campagne, fraction_vides, champ, atomique, nv,
+              fluxgate, dossier, simulateur, hybride=None):
     if not isinstance(N, int) or N < 1 or not 0 <= fraction_vides <= 1:
         raise ValueError("N entier >= 1 et fraction_vides dans [0,1] requis.")
     options = dict(champ=dict(sigma_sol_nT=[0.5, 1, 2, 5, 10, 20], hurst_sol=[0.1, 0.2, 0.3],
                               n_m16=list(range(4)), n_grosses=list(range(6))), atomique={}, nv={}, fluxgate={})
     bases = dict(champ=_fusion(d_champ, champ or {}), atomique=_fusion(d_atomique, atomique or {}),
                  nv=_fusion(d_nv, nv or {}), fluxgate=_fusion(d_fluxgate, fluxgate or {}))
+    if hybride is not None:
+        options["hybride"] = {}
+        bases["hybride"] = hybride
     for groupe, choix in (variations or {}).items():
         if groupe not in options:
             raise ValueError(f"Groupe inconnu : {groupe}")
@@ -97,7 +111,7 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
             configs[groupe][cle] = int(source.generate_state(1)[0])
         configs["champ"]["seed_attitude"] = int(np.random.SeedSequence(
             [graine_campagne, 2, i]).generate_state(1)[0])
-        r = simuler(**configs)
+        r = simulateur(**configs)
         r["graines"].update(campagne=graine_campagne, numero=i)
         if dossier is not None:
             dest = Path(dossier) / f"{i:04d}"
