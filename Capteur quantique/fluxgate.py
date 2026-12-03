@@ -17,11 +17,20 @@ def init_fluxgate(b_pink=3.5e-12, f_min=1e-4, f_max=20., n_poles=12, seed=None):
     return etat
 
 
-def mesurer_fluxgate(dt, Bx, By, Bz, delta_T, etat, alpha_scale=8.2e-6,
+def echauffement(t, delta_T_inf=2., tau_thermique_s=180.):
+    """Écart en kelvins depuis l'allumage des moteurs au début du balayage."""
+    if not (math.isfinite(t) and t >= 0 and math.isfinite(tau_thermique_s)
+            and tau_thermique_s > 0 and math.isfinite(delta_T_inf)):
+        raise ValueError("Vérifier le temps depuis l'allumage et les paramètres thermiques.")
+    return -delta_T_inf * math.expm1(-t / tau_thermique_s)
+
+
+def mesurer_fluxgate(t, dt, Bx, By, Bz, etat, alpha_scale=8.2e-6,
                      beta_offset=(0.3e-9, -0.25e-9, 0.35e-9), alpha_ortho_deg=0.0005,
                      b_white=3e-12, b_pink=3.5e-12, k_rw=0.08e-12,
-                     full_scale=100e-6, adc_bits=None):
+                     full_scale=100e-6, adc_bits=None, *, delta_T_inf=2., tau_thermique_s=180.):
     """Une lecture. delta_T est l'écart de température (K). L'état évolue à chaque appel."""
+    delta_T = echauffement(t, delta_T_inf, tau_thermique_s)
     if dt <= 0 or full_scale <= 0 or (adc_bits is not None and
             (not isinstance(adc_bits, int) or adc_bits < 1)):
         raise ValueError("Vérifier dt, full_scale et la résolution du convertisseur.")

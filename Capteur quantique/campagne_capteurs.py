@@ -6,7 +6,7 @@ simuler(d_champ, d_atomique, d_nv) retourne un dictionnaire :
                 module_atomique_brut_nT est la lecture à t_s. t_champ_atomique_s
                 est la date attribuée à cette lecture après correction du retard.
                 module_atomique_nT est le module recalé sur t_s, ou NaN hors couverture.
-  lignes        mesures vectorielles brutes du générateur, dans l’ordre du vol.
+  trajectoire   table native du scénario, continue à travers les demi-tours.
   carte         grille X_m, Y_m, hauteur h_m, contribution vectorielle en nT
                 par rapport au fond et anomalie scalaire (objets + sol).
   objets        annotations exactes du même terrain : id, type, catégorie, x, y, z.
@@ -16,13 +16,11 @@ simuler(d_champ, d_atomique, d_nv) retourne un dictionnaire :
 
 campagne(N, variations, graine_campagne=...) rend la liste des N résultats.
 Avec dossier=..., chaque tirage est aussi écrit dans son propre sous-dossier.
-Les dates et positions sont réinitialisées par ligne pour le calcul local des
-fenêtres. Les résultats utilisent toujours le temps absolu du scénario.
+Le temps zéro correspond au premier point du balayage.
 """
 from pathlib import Path
 import json
 import sys
-from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -31,7 +29,8 @@ sys.path.insert(1, str(Path(__file__).resolve().parent / "Champ_mag"))
 from champ import b0_vecteur
 from champ_par_ligne import champ_par_ligne
 from capteur_atomique import Reglages, simuler as lecture_atomique
-from capteur_nv import estimer_bz
+from capteur_nv import estimer_bz, integrale_champ
+from scenario import enu_vers_corps
 
 
 # Plages données en unités physiques. Les valeurs sont des hypothèses de simulation.
@@ -55,6 +54,10 @@ d_champ = {
     "h_ref_sol": 1., "echelle_max_sol": 10.,  # longueurs positives (m)
     "F_nT": 47000., "inclinaison_deg": 62., "declinaison_deg": 1.5,  # F>0, angles en degrés
     "direction": "NS", "debord": 0., "duree_demi_tour": 5.,  # NS/EO, mètres et secondes >= 0
+    "mesure_demi_tours": True,
+    "sigma_roulis_deg": 0., "sigma_tangage_deg": 0., "sigma_lacet_deg": 0.,
+    "tau_attitude_s": 2., "seed_attitude": 0,
+    "sigma_err_roulis_tangage_deg": 0., "sigma_err_lacet_deg": 0., "tau_err_attitude_s": 10.,
     "sigma_h": 0., "tau_h": 2., "sigma_alti": 0., "biais_alti": 0.,
     "sigma_xy": 0., "tau_xy": 1.,  # sigmas en m >= 0, corrélations en s > 0, biais signé
     "amplitude_diurne_nT": 0., "heure_debut_h": 10.,  # amplitude en nT, heure 0–24
@@ -99,11 +102,6 @@ def _fusion(defauts, fournis):
     return {**defauts, **fournis}
 
 
-def _points(ligne, temps, xyz, instants):
-    positions = [np.interp(instants, temps, composante) for composante in xyz.T]
-    return np.column_stack((np.full(len(instants), ligne), instants, *positions))
-
-
 def simuler(champ=None, atomique=None, nv=None):
     """Un tirage. Les dictionnaires partiels surchargent les trois dictionnaires en tête."""
     c = _fusion(d_champ, champ or {})
@@ -129,7 +127,9 @@ def simuler(champ=None, atomique=None, nv=None):
     types = ["M16"] * petits + repartition.choice(["M15", "M19"], size=grosses).tolist()
     terrain["n_mines"] = len(types)
     pas_carte = terrain.pop("pas_carte_m")
-    lignes, carte, objets = champ_par_ligne(terrain, pas_carte_m=pas_carte,
+    if not c["mesure_demi_tours"] or c["duree_demi_tour"] <= 0:
+        raise ValueError("Le vol continu nécessite des demi-tours enregistrés de durée positive.")
+    trajectoire, carte, objets = champ_par_ligne(terrain, pas_carte_m=pas_carte,
                                            types_imposes=types, avec_annotations=True)
     fond = 1e9 * b0_vecteur(c["F_nT"], c["inclinaison_deg"], c["declinaison_deg"])
     if a["reference_nt"] is None:
@@ -145,53 +145,44 @@ def simuler(champ=None, atomique=None, nv=None):
         raise ValueError("Vérifier N_total et proportion_imparfaits.")
     alignes = round(total * (1 - (prop or 0)))
     rng_nv = np.random.default_rng(optique.pop("graine"))
-    mesures = []
-    for ligne in lignes:
-        if len(ligne) <= pas:
-            continue
-        ident = ligne[0].ligne
-        t = np.array([m.t_s for m in ligne])
-        xyz = np.array([m.position_m for m in ligne])
-        b = np.array([m.B_nT for m in ligne])
-        if not np.allclose(np.diff(t), 1/fs, atol=1e-10, rtol=0):
-            raise ValueError(f"Cadence source irrégulière sur la ligne {ident}.")
-        # Intégration trapézoïdale de la norme du même vecteur que celui envoyé au NV.
-        # Chaque bloc utilise pas+1 échantillons, avec une borne partagée.
-        module = np.linalg.norm(b, axis=1)
-        fin = np.arange(pas, len(t), pas)
-        milieux = (module[:-1] + module[1:]) / 2
-        entree = milieux[:fin[-1]].reshape(-1, pas).mean(axis=1)
-        dates_at = t[fin]
-        # Le champ manque pendant les demi-tours. Redémarrage de la boucle et
-        # du bruit par ligne, avec une sous-graine distincte et reproductible.
-        seed_ligne = int(np.random.SeedSequence([a["graine"], ident]).generate_state(1)[0])
-        at = lecture_atomique(entree, replace(reg, graine=seed_ligne),
-                              temps_s=dates_at, fin_fenetre=True)
-        dates_nv, bz = estimer_bz([ligne], methode, optique, alignes, rng=rng_nv,
-                                  reference_vect_nt=fond, avec_dates=True)
-        # Contrôle des dates effectivement renvoyées par le NV face aux bornes
-        # du champ d’entrée atomique. Aucune troncature pour masquer un décalage.
-        pa = _points(ident, t, xyz, dates_at)
-        pn = _points(ident, t, xyz, dates_nv)
-        if (len(at) != len(bz) or pa.shape != pn.shape
-                or not np.allclose(pa, pn, atol=1e-9, rtol=0)):
-            raise ValueError(f"Lectures désynchronisées sur la ligne {ident}.")
-        table = pd.DataFrame(pa, columns=["ligne", "t_s", "x_m", "y_m", "z_m"])
-        table["ligne"] = ident
-        table["module_atomique_brut_nT"] = at
-        table["t_champ_atomique_s"] = dates_at - retard
-        # Pour estimer le champ à t, utiliser la lecture à t + retard sur cette
-        # seule ligne. La grille régulière en unités de fenêtres évite les erreurs
-        # d'arrondi dues aux dates absolues. Hors de la ligne, laisser NaN.
-        indices = np.arange(len(at))
-        table["module_atomique_nT"] = np.interp(
-            indices + retard / dt, indices, at, left=np.nan, right=np.nan)
-        table["Bz_nv_nT"] = bz
-        table["module_vrai_nT"], table["Bz_vrai_nT"] = module[fin], b[fin, 2]
-        mesures.append(table)
-    if not mesures:
-        raise ValueError("Aucune ligne assez longue pour une fenêtre commune.")
-    graines = {k: c[k] for k in ("seed", "seed_sol", "seed_vol", "seed_externe")}
+    t = trajectoire.t.to_numpy()
+    if len(t) < 2 or np.any(np.diff(t) <= 0):
+        raise ValueError("Le vol doit contenir au moins deux dates strictement croissantes.")
+    # Une horloge commune pendant tout le vol, y compris si un virage se termine
+    # entre deux échantillons de la cadence nominale. Seules les fenêtres entières comptent.
+    bornes = t[0] + np.arange(int(np.floor((t[-1] - t[0] + 1e-12) / dt)) + 1) * dt
+    dates = bornes[1:]
+    if not len(dates):
+        raise ValueError("Vol trop court pour une fenêtre commune.")
+    module = trajectoire.B_total.to_numpy()
+    primitive = integrale_champ(module, fs, a["reference_nt"], temps_s=t)
+    at = lecture_atomique(a["reference_nt"] + np.diff(primitive(bornes)) / dt,
+                          reg, temps_s=dates, fin_fenetre=True)
+    # Réglage NV fixe dans le repère du drone, aligné sur le cap nominal initial.
+    fond_corps = enu_vers_corps(fond[None, :], [trajectoire.cap.iloc[0]], [0.], [0.])[0]
+    dates_nv, bz = estimer_bz(trajectoire, methode, optique, alignes, rng=rng_nv,
+                              reference_vect_nt=fond_corps, avec_dates=True)
+    if len(dates_nv) != len(dates) or not np.allclose(dates_nv, dates, atol=1e-9, rtol=0):
+        raise ValueError("Fenêtres atomiques et NV désynchronisées.")
+    # Étiquettes discrètes de l'échantillon précédent, interpolation des coordonnées
+    # et des composantes aux dates physiques de fin de fenêtre.
+    indices = np.searchsorted(t, dates + 1e-12, side="right") - 1
+    table = trajectoire.iloc[indices][["ligne", "demi_tour"]].reset_index(drop=True)
+    table["t_s"] = dates
+    for cle in ("x", "y", "z", "x_mes", "y_mes", "z_mes"):
+        table[cle + "_m"] = np.interp(dates, t, trajectoire[cle])
+    for cle in ("lacet_deg", "tangage_deg", "roulis_deg"):
+        angle = np.unwrap(np.deg2rad(trajectoire[cle]))
+        table[cle] = np.rad2deg(np.interp(dates, t, angle))
+    for axe in "xyz":
+        table[f"B{axe}_corps_vrai_nT"] = np.interp(dates, t, trajectoire[f"B{axe}_corps"])
+    table["module_atomique_brut_nT"] = at
+    table["t_champ_atomique_s"] = dates - retard
+    table["module_atomique_nT"] = np.interp(dates + retard, dates, at, left=np.nan, right=np.nan)
+    table["Bz_nv_nT"] = bz
+    table["module_vrai_nT"] = np.interp(dates, t, module)
+    table["Bz_vrai_nT"] = np.interp(dates, t, trajectoire.Bz_vrai)  # vertical terrestre
+    graines = {k: c[k] for k in ("seed", "seed_sol", "seed_vol", "seed_externe", "seed_attitude")}
     graines.update(atomique=a["graine"], nv=n["graine"], orientation_nv=2026)
     debris = objets.loc[~objets["mine"], "type"]
     resume = dict(n_debris=len(debris), debris_par_type=debris.value_counts().to_dict(),
@@ -200,8 +191,8 @@ def simuler(champ=None, atomique=None, nv=None):
                   distance_lignes_m=c["espacement"], pas_entree_m=c["v"]/fs,
                   pas_mesure_m=c["v"]*dt, fenetre_s=dt, cadence_hz=n["cadence_hz"],
                   N_nv_total=total, N_nv_alignes=alignes, proportion_imparfaits=prop,
-                  methode_nv=methode, reference_vect_nt=fond.tolist(), champ=c, atomique=a, nv=n)
-    return dict(mesures=pd.concat(mesures, ignore_index=True), lignes=lignes, objets=objets,
+                  reference_nv_corps_nT=fond_corps.tolist(), methode_nv=methode, reference_vect_nt=fond.tolist(), champ=c, atomique=a, nv=n)
+    return dict(mesures=table, trajectoire=trajectoire, objets=objets,
                 carte=dict(X_m=carte.X_m, Y_m=carte.Y_m, h_m=carte.h_m,
                            delta_B_nT=carte.B_nT-fond, anomalie_nT=carte.B_total_nT-c["F_nT"]),
                 graines=graines, parametres=resume)
@@ -249,6 +240,8 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
                 ("champ","seed_externe"), ("atomique","graine"), ("nv","graine"))
         for (groupe, cle), source in zip(cles, flux[1:]):
             configs[groupe][cle] = int(source.generate_state(1)[0])
+        configs["champ"]["seed_attitude"] = int(np.random.SeedSequence(
+            [graine_campagne, 2, i]).generate_state(1)[0])
         r = simuler(**configs)
         r["graines"].update(campagne=graine_campagne, numero=i)
         if dossier is not None:
@@ -259,10 +252,7 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
             r["mesures"].to_csv(dest/"mesures.csv", index=False)
             r["objets"].to_csv(dest/"objets.csv", index=False)
             np.savez_compressed(dest/"carte.npz", **r["carte"])
-            pd.DataFrame.from_records(
-                ((m.ligne, m.t_s, *m.position_m, *m.B_nT, m.B_total_nT) for l in r["lignes"] for m in l),
-                columns=["ligne","t_s","x_m","y_m","z_m","Bx_nT","By_nT","Bz_nT","B_total_nT"]
-            ).to_csv(dest/"champ_entree.csv", index=False)
+            r["trajectoire"].to_csv(dest/"champ_entree.csv", index=False)
         resultats.append(r)
     if dossier is not None:
         index = [dict(numero=r["graines"]["numero"], graine_campagne=graine_campagne,

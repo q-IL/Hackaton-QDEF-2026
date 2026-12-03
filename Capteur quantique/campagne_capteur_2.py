@@ -1,6 +1,6 @@
 """Campagne à trois capteurs sur le même champ et les mêmes positions.
 
-Le résultat garde les entrées mesures, lignes, objets, carte, graines et parametres.
+Le résultat garde les entrées mesures, trajectoire, objets, carte, graines et parametres.
 mesures ajoute les composantes et le module du fluxgate (nT). Les graines et
 réglages du fluxgate figurent aussi dans les exports de chaque tirage.
 """
@@ -11,11 +11,12 @@ import numpy as np
 import pandas as pd
 
 from campagne_capteurs import d_champ, d_nv, d_atomique, _fusion, simuler as simuler_paire
-from fluxgate import init_fluxgate, mesurer_fluxgate
+from scenario import corps_vers_enu
+from fluxgate import echauffement, init_fluxgate, mesurer_fluxgate
 
 
 d_fluxgate = dict(
-    delta_T=0.1,                    # Écart à la température de référence (K)
+    delta_T_inf=2., tau_thermique_s=180.,  # Échauffement final (K), constante de temps (s)
     f_min=1.e-4, f_max=20., n_poles=12,  # Bande du bruit rose (Hz), nombre de pôles
     b_white=3.e-12, b_pink=3.5e-12, # T/√Hz (bruit rose référencé à 1 Hz)
     k_rw=0.08e-12,                  # Marche aléatoire (T/√s)
@@ -36,23 +37,20 @@ def simuler(champ=None, atomique=None, nv=None, fluxgate=None):
     table = r["mesures"]
     colonnes = ["Bx_fluxgate_nT", "By_fluxgate_nT", "Bz_fluxgate_nT"]
     champs = np.empty((len(table), 3))
-    sources = {ligne[0].ligne: ligne for ligne in r["lignes"] if len(ligne)}
+    # L'allumage des moteurs et le premier point à hauteur de balayage coïncident.
+    # L'état (dérive et bruit rose) est conservé pendant les virages.
+    temps = table.t_s.to_numpy() - r["trajectoire"].t.iloc[0]
+    entree = table[[f"B{axe}_corps_vrai_nT" for axe in "xyz"]].to_numpy() * 1e-9
+    etat = init_fluxgate(f["b_pink"], f["f_min"], f["f_max"], f["n_poles"], f["graine"])
     lecture = {k: v for k, v in f.items() if k not in ("f_min", "f_max", "n_poles", "graine")}
-    for ident, indices in table.groupby("ligne", sort=False).indices.items():
-        ligne = sources[ident]
-        # Le modèle lit le vecteur instantané à la fin de chaque fenêtre commune.
-        # Aucun champ n'est fourni pendant le demi-tour : redémarrage par ligne.
-        seed = int(np.random.SeedSequence([f["graine"], int(ident)]).generate_state(1)[0])
-        etat = init_fluxgate(f["b_pink"], f["f_min"], f["f_max"], f["n_poles"], seed)
-        pas = round(dt * r["parametres"]["champ"]["fs"])
-        points = ligne[pas::pas]
-        commun = table.iloc[indices][["t_s", "x_m", "y_m", "z_m"]].to_numpy()
-        source = np.asarray([(p.t_s, *p.position_m) for p in points])
-        if source.shape != commun.shape or not np.allclose(source, commun, atol=1e-9, rtol=0):
-            raise ValueError(f"Fluxgate désynchronisé sur la ligne {ident}.")
-        for idx, p in zip(indices, points):
-            b_t = np.asarray(p.B_nT) * 1e-9
-            champs[idx] = np.asarray(mesurer_fluxgate(dt, *b_t, etat=etat, **lecture)) * 1e9
+    for i, (t, vecteur) in enumerate(zip(temps, entree)):
+        champs[i] = np.asarray(mesurer_fluxgate(t, dt, *vecteur, etat, **lecture)) * 1e9
+    table["delta_T_fluxgate_K"] = [echauffement(t, f["delta_T_inf"], f["tau_thermique_s"])
+                                  for t in temps]
+    # La centrale mesure l'attitude avec sa propre erreur. Elle sert au redressement
+    # seulement, après les dérives et le bruit du capteur monté sur le drone.
+    table[[f"B{axe}_fluxgate_enu_nT" for axe in "xyz"]] = corps_vers_enu(
+        champs, table.lacet_deg, table.tangage_deg, table.roulis_deg)
     table[colonnes] = champs
     table["module_fluxgate_nT"] = np.linalg.norm(champs, axis=1)
     r["parametres"]["fluxgate"] = f
@@ -104,6 +102,8 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
                 ("champ","seed_externe"), ("atomique","graine"), ("nv","graine"), ("fluxgate","graine"))
         for (groupe, cle), source in zip(cles, flux[1:]):
             configs[groupe][cle] = int(source.generate_state(1)[0])
+        configs["champ"]["seed_attitude"] = int(np.random.SeedSequence(
+            [graine_campagne, 2, i]).generate_state(1)[0])
         r = simuler(**configs)
         r["graines"].update(campagne=graine_campagne, numero=i)
         if dossier is not None:
@@ -114,10 +114,7 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
             r["mesures"].to_csv(dest/"mesures.csv", index=False)
             r["objets"].to_csv(dest/"objets.csv", index=False)
             np.savez_compressed(dest/"carte.npz", **r["carte"])
-            pd.DataFrame.from_records(
-                ((m.ligne, m.t_s, *m.position_m, *m.B_nT, m.B_total_nT) for l in r["lignes"] for m in l),
-                columns=["ligne","t_s","x_m","y_m","z_m","Bx_nT","By_nT","Bz_nT","B_total_nT"]
-            ).to_csv(dest/"champ_entree.csv", index=False)
+            r["trajectoire"].to_csv(dest/"champ_entree.csv", index=False)
         resultats.append(r)
     if dossier is not None:
         index = [dict(numero=r["graines"]["numero"], graine_campagne=graine_campagne,

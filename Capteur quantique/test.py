@@ -27,36 +27,27 @@ def simuler_points(methode, dossier_champ, *, sigma_sol_nt=2.0, seed_sol=37):
     params = {**PARAMETRES, "budget_s": fenetre, "cadence_hz": 1 / fenetre,
               "b_ref_nt": float(fond[2] * 1e9), "avec_comptage": True, "proportion_imparfaits": 0.01}
     rng = np.random.default_rng(2026)
-    points = []
-    lignes, carte, mines = champ_par_ligne(reglages, pt=False)
+    trajectoire, carte, mines = champ_par_ligne(reglages, pt=False)
     # La même graine et les mêmes paramètres reproduisent le sol de la carte totale.
     bz_sol = np.zeros_like(carte.X_m)
     if sigma_sol_nt > 0:
         sol = carte_sol_depuis_params(geo).valeurs(
             carte.X_m.ravel(), carte.Y_m.ravel(), np.full(carte.X_m.size, carte.h_m))
         bz_sol = sol.reshape(carte.X_m.shape) * (fond[2] / np.linalg.norm(fond))
-    for ligne in lignes:
-        if not ligne:
-            continue
-        temps = np.array([m.t_s for m in ligne])
-        xyz = np.asarray([m.position_m for m in ligne], dtype=float)
-        if xyz.shape != (len(ligne), 3) or not np.isfinite(xyz).all():
-            raise ValueError("Coordonnées x, y, z absentes ou invalides dans la ligne.")
-        # Un million de NV au total. Le modèle attend le nombre aligné.
-        n_alignes = round(1_000_000 * (1 - params["proportion_imparfaits"]))
-        estime = estimer_bz([ligne], methode, params, n_alignes, rng=rng,
-                            reference_vect_nt=fond * 1e9)
-        if not estime:
-            continue
-        centres = temps[0] + (np.arange(len(estime)) + 0.5) * fenetre
-        # Interpolation en temps, valable aussi lorsque le sens de parcours s’inverse.
-        x, y, z = [np.interp(centres, temps, axe) for axe in xyz.T]
-        entree = np.interp(centres, temps, [m.B_nT[2] for m in ligne])
-        points.append(pd.DataFrame(dict(ligne=ligne[0].ligne, t_s=centres, x_m=x, y_m=y,
-                                        z_m=z, Bz_entree_nT=entree, Bz_mesure_nT=estime)))
-    if not points:
-        raise ValueError("Aucune fenêtre complète sur les lignes simulées.")
-    return pd.concat(points, ignore_index=True), carte, mines, bz_sol, params["b_ref_nt"]
+    # Une fenêtre peut chevaucher un virage. Sa position est celle du milieu.
+    n_alignes = round(1_000_000 * (1 - params["proportion_imparfaits"]))
+    from scenario import enu_vers_corps
+    reference = enu_vers_corps(fond[None, :] * 1e9, [trajectoire.cap.iloc[0]], [0.], [0.])[0]
+    dates, estime = estimer_bz(trajectoire, methode, params, n_alignes, rng=rng,
+                               reference_vect_nt=reference, avec_dates=True)
+    centres = dates - fenetre / 2
+    t = trajectoire.t.to_numpy()
+    idx = np.searchsorted(t, centres, side="right") - 1
+    x, y, z = [np.interp(centres, t, trajectoire[k]) for k in ("x", "y", "z")]
+    points = pd.DataFrame(dict(ligne=trajectoire.ligne.to_numpy()[idx], t_s=centres,
+                               x_m=x, y_m=y, z_m=z, Bz_mesure_nT=estime,
+                               Bz_entree_nT=np.interp(centres, t, trajectoire.Bz_corps)))
+    return points, carte, mines, bz_sol, params["b_ref_nt"]
 
 
 def main():
