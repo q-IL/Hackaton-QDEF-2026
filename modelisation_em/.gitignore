@@ -1,0 +1,14 @@
+# Python bytecode & test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments & IDE settings
+.venv/
+venv/
+.vscode/
+.idea/
+
+# Generated simulation outputs
+sorties/

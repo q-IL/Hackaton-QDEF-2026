@@ -208,13 +208,13 @@ def sauvegarder(serie, terrain, p, dossier="sorties", nom="scenario", avec_carte
     base = os.path.join(dossier, nom)
     chemins = [base + "_serie.csv", base + "_serie_verite.csv", base + "_verite.csv",
                base + "_params.json", base + "_base.csv"]
-    serie[COLONNES_MESURES].to_csv(chemins[0], index=False, float_format="%.6g")
-    serie[COLONNES_VERITE_SERIE].to_csv(chemins[1], index=False, float_format="%.6g")
-    terrain.to_csv(chemins[2], index=False, float_format="%.6g")
+    serie[COLONNES_MESURES].to_csv(chemins[0], index=False, float_format="%.10g")
+    serie[COLONNES_VERITE_SERIE].to_csv(chemins[1], index=False, float_format="%.10g")
+    terrain.to_csv(chemins[2], index=False, float_format="%.10g")
     with open(chemins[3], "w", encoding="utf-8") as f:
         json.dump(p, f, ensure_ascii=False, indent=2)
     t_base, dB_base = station_de_base_depuis_params(p, serie["t"].iloc[-1])
-    pd.DataFrame({"t": t_base, "dB_base": dB_base}).to_csv(chemins[4], index=False, float_format="%.6g")
+    pd.DataFrame({"t": t_base, "dB_base": dB_base}).to_csv(chemins[4], index=False, float_format="%.10g")
     if avec_carte:
         X, Y, A = carte_anomalie(terrain, p, pas_carte)
         chemins.append(base + "_carte.npz")
