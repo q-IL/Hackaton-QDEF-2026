@@ -593,7 +593,7 @@ def _parametres_capteur(parametres):
 
 
 def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
-               reference_vect_nt=None) -> list[float]:
+               reference_vect_nt=None, avec_dates=False):
     """Renvoie le Bz absolu reconstruit en nT, dans l’ordre des lignes et des fenêtres.
 
     lignes accepte le triplet (lignes, carte, positions_mines) de champ_par_ligne,
@@ -652,6 +652,7 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
     periode = max(1, int(np.ceil(tirs.fenetre_s * fs - 1e-12))) / fs
     generateur = np.random.default_rng(rng)
     resultat = []
+    dates_fin = []
     for ligne in lignes:
         if len(ligne) < 2:
             continue
@@ -687,4 +688,7 @@ def estimer_bz(lignes, methode, parametres=None, N_nv=1, *, rng=None,
                 pente * facteur_pente
             )
         resultat.extend((reference + residu).tolist())
-    return resultat
+        if avec_dates:
+            # Date effective de fin, issue des fenêtres réellement simulées.
+            dates_fin.extend(ligne[0].t_s + acquisition["t"] + tirs.fenetre_s)
+    return (np.asarray(dates_fin), resultat) if avec_dates else resultat

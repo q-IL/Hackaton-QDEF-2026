@@ -75,7 +75,7 @@ def _carte_champ(terrain, p, pas):
     return CarteChamp(X, Y, p["h"], vecteur.reshape(*X.shape, 3), scalaire.reshape(X.shape))
 
 
-def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05):
+def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05, types_imposes=None, avec_annotations=False):
     """
     Calcule le champ magnétique via scenario.generer_scenario, puis organise
     les mesures dans une liste de listes de tuples nommés.
@@ -118,6 +118,8 @@ def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05):
         reglages["seed_sol"] = int(np.random.SeedSequence([reglages.get("seed", 0), 1])
                                    .generate_state(1)[0])
 
+    if types_imposes is not None:
+        reglages["types_imposes"] = types_imposes
     serie, terrain, p = generer_scenario(**reglages)
     seed = int(p["seed"])
 
@@ -151,6 +153,10 @@ def champ_par_ligne(REGLAGES, pt=False, *, pas_carte_m=0.05):
     if pt:
         _afficher(serie, terrain, p, carte)
 
+    if avec_annotations:
+        objets = terrain[["id", "type", "mine", "x", "y", "z"]].copy()
+        objets["categorie"] = np.where(objets["mine"], "mine", "parasite_magnetique")
+        return lignes, carte, objets
     return lignes, carte, positions
 
 

@@ -88,7 +88,7 @@ def station_de_base_depuis_params(p, duree_s):
                            sigma_base_nT=p["sigma_base_nT"], seed=p["seed_externe"] + 1)
 
 
-def generer_scenario(**parametres):
+def generer_scenario(*, types_imposes=None, **parametres):
     """Génère un scénario complet. Tout paramètre non donné prend sa valeur par défaut.
 
     Exemple : serie, terrain, p = generer_scenario(n_mines=5, h=0.5, sigma_sol_nT=2, seed=12)
@@ -108,7 +108,7 @@ def generer_scenario(**parametres):
     terrain = generer_terrain(B0, zone=tuple(p["zone"]), n_mines=p["n_mines"],
                               types_mines=tuple(p["types_mines"]), n_debris=p["n_debris"],
                               disposition=p["disposition"], espacement_min=p["espacement_min"],
-                              facteur_Q=p["facteur_Q"], seed=p["seed"])
+                              facteur_Q=p["facteur_Q"], seed=p["seed"], types_imposes=types_imposes)
     serie = serpentin(zone=tuple(p["zone"]), h=p["h"], v=p["v"], fs=p["fs"],
                       espacement=p["espacement"], direction=p["direction"],
                       duree_demi_tour=p["duree_demi_tour"], debord=p["debord"],

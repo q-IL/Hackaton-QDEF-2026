@@ -80,7 +80,7 @@ def _tirer_positions(rng, n, zone, espacement_min, disposition, positions_exista
 
 
 def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M15", "M16", "M19"),
-                    n_debris=0, disposition="aleatoire", espacement_min=1.0, facteur_Q=1.0, seed=0):
+                    n_debris=0, disposition="aleatoire", espacement_min=1.0, facteur_Q=1.0, seed=0, types_imposes=None):
     """Génère un terrain : liste d'objets enterrés avec position et moments.
 
     B0            : champ terrestre (3,) en tesla (voir champ.b0_vecteur)
@@ -100,7 +100,14 @@ def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M
     xy_mines = _tirer_positions(rng, n_mines, zone, espacement_min, disposition)
     xy_debris = _tirer_positions(rng, n_debris, zone, espacement_min, "aleatoire",
                                  positions_existantes=xy_mines.tolist())
-    types = list(rng.choice(types_mines, size=n_mines)) + ["debris"] * n_debris
+    # La campagne impose le catalogue exact du tirage avant de calculer les moments.
+    if types_imposes is None:
+        types = list(rng.choice(types_mines, size=n_mines))
+    else:
+        if len(types_imposes) != n_mines:
+            raise ValueError("Il faut un type imposé par mine.")
+        types = list(rng.permutation(types_imposes))
+    types += ["debris"] * n_debris
     xy = np.vstack([a for a in (xy_mines, xy_debris) if len(a)]) if (n_mines + n_debris) else np.empty((0, 2))
 
     lignes = []
@@ -124,7 +131,11 @@ def generer_terrain(B0, zone=(0.0, 20.0, 0.0, 20.0), n_mines=10, types_mines=("M
             "mx_ind": m_ind[0], "my_ind": m_ind[1], "mz_ind": m_ind[2],
             "mx_rem": m_rem[0], "my_rem": m_rem[1], "mz_rem": m_rem[2],
         })
-    return pd.DataFrame(lignes)
+    # Conserver le schéma aussi pour un tirage sans aucun objet.
+    return pd.DataFrame(lignes, columns=[
+        "id", "type", "famille", "mine", "x", "y", "profondeur", "z", "Q", "mx", "my", "mz",
+        "mx_ind", "my_ind", "mz_ind", "mx_rem", "my_rem", "mz_rem",
+    ]).astype({"mine": bool})
 
 
 def tableaux(terrain):
