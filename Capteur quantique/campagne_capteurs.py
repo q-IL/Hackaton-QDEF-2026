@@ -39,9 +39,13 @@ d_champ = {
     "zone": [0., 10., 0., 10.],  # xmin < xmax, ymin < ymax (m)
     "h": 0.5,                    # hauteur nominale (m), > 0
     "n_m16": 1, "n_grosses": 2,  # plages de la campagne : 0–3 et 0–5
-    "n_debris": 0,               # entier >= 0 ; futures sources parasites ici
+    "n_debris": 0,               # nombre total, entier >= 0 ; indépendant du nombre de mines
+    "proportions_debris": {"eclat": 0.70, "debris_moyen": 0.25, "gros_debris": 0.05},
+    "espacement_debris": 0.2,    # distance minimale débris–objet (m)
+    "regroupement_debris": False,  # True : regrouper les débris autour de centres simulés
+    "n_impacts": 3, "rayon_impact": 1.5,  # nombre de centres et dispersion (m)
     "disposition": "aleatoire",  # aleatoire ou rangees
-    "espacement_min": 1.,        # séparation des objets en placement aléatoire (m), >= 0
+    "espacement_min": 1.,        # séparation des mines en placement aléatoire (m), >= 0
     "facteur_Q": 1.,             # facteur de rémanence, >= 0
     "sigma_sol_nT": 2.,          # nT à h_ref_sol ; essais 0.5 à 20, 0 désactive
     "hurst_sol": 0.3,            # rugosité ; essais 0.1 à 0.3
@@ -174,7 +178,9 @@ def simuler(champ=None, atomique=None, nv=None):
         raise ValueError("Aucune ligne assez longue pour une fenêtre commune.")
     graines = {k: c[k] for k in ("seed", "seed_sol", "seed_vol", "seed_externe")}
     graines.update(atomique=a["graine"], nv=n["graine"], orientation_nv=2026)
-    resume = dict(n_mines=len(types), n_M16=petits, n_M15=types.count("M15"), n_M19=types.count("M19"),
+    debris = objets.loc[~objets["mine"], "type"]
+    resume = dict(n_debris=len(debris), debris_par_type=debris.value_counts().to_dict(),
+                  n_mines=len(types), n_M16=petits, n_M15=types.count("M15"), n_M19=types.count("M19"),
                   sigma_sol_nT=c["sigma_sol_nT"], hurst_sol=c["hurst_sol"], vitesse_m_s=c["v"],
                   distance_lignes_m=c["espacement"], pas_entree_m=c["v"]/fs,
                   pas_mesure_m=c["v"]*dt, fenetre_s=dt, cadence_hz=n["cadence_hz"],
@@ -192,7 +198,7 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
 
     variations = {"champ": {"sigma_sol_nT": [1., 2.]}, "nv": {"methode": ["Ramsey"]}}.
     Les nombres de M16 et de grosses varient par défaut dans les intervalles convenus.
-    fraction_vides réserve une fraction de terrains vides (arrondie à l’entier
+    fraction_vides réserve une fraction de terrains sans mine (les débris y restent présents) (arrondie à l’entier
     le plus proche). Les autres tirages peuvent aussi être vides par hasard.
     """
     if not isinstance(N, int) or N < 1 or not 0 <= fraction_vides <= 1:
@@ -246,7 +252,7 @@ def campagne(N, variations=None, *, graine_campagne=2026, fraction_vides=0.2,
     if dossier is not None:
         index = [dict(numero=r["graines"]["numero"], graine_campagne=graine_campagne,
                       seed=r["graines"]["seed"],
-                      dossier=f"{i:04d}", n_mines=r["parametres"]["n_mines"],
+                      dossier=f"{i:04d}", n_mines=r["parametres"]["n_mines"], n_debris=r["parametres"]["n_debris"],
                       mesures=len(r["mesures"])) for i, r in enumerate(resultats)]
         pd.DataFrame(index).to_csv(Path(dossier)/"index.csv", index=False)
     return resultats

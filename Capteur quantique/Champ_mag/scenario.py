@@ -44,6 +44,8 @@ PARAMETRES_PAR_DEFAUT = {
     # Terrain
     "zone": [0.0, 20.0, 0.0, 20.0], "n_mines": 10, "types_mines": ["M15", "M16", "M19"],
     "n_debris": 0, "disposition": "aleatoire", "espacement_min": 1.0, "facteur_Q": 1.0,
+    "proportions_debris": None, "espacement_debris": 0.2,
+    "regroupement_debris": False, "n_impacts": 3, "rayon_impact": 1.5,
     # Vol
     "h": 1.0, "v": 1.0, "fs": 250.0, "espacement": 1.0, "direction": "NS",
     "duree_demi_tour": 5.0, "debord": 0.0,
@@ -108,7 +110,10 @@ def generer_scenario(*, types_imposes=None, **parametres):
     terrain = generer_terrain(B0, zone=tuple(p["zone"]), n_mines=p["n_mines"],
                               types_mines=tuple(p["types_mines"]), n_debris=p["n_debris"],
                               disposition=p["disposition"], espacement_min=p["espacement_min"],
-                              facteur_Q=p["facteur_Q"], seed=p["seed"], types_imposes=types_imposes)
+                              facteur_Q=p["facteur_Q"], seed=p["seed"], types_imposes=types_imposes,
+                              proportions_debris=p["proportions_debris"], espacement_debris=p["espacement_debris"],
+                              regroupement_debris=p["regroupement_debris"], n_impacts=p["n_impacts"],
+                              rayon_impact=p["rayon_impact"])
     serie = serpentin(zone=tuple(p["zone"]), h=p["h"], v=p["v"], fs=p["fs"],
                       espacement=p["espacement"], direction=p["direction"],
                       duree_demi_tour=p["duree_demi_tour"], debord=p["debord"],

@@ -10,7 +10,7 @@ from campagne_capteurs import campagne
 if __name__ == "__main__":
     dossier = Path("sorties") / datetime.now().strftime("campagne_%Y%m%d_%H%M%S_%f")
     essais = campagne(2, graine_campagne=2026, fraction_vides=0., dossier=dossier,
-                      champ={"zone": [0., 4., 0., 3.], "espacement_min": 0.5})
+                      champ={"zone": [0., 4., 0., 3.], "espacement_min": 0.5, "n_debris": 3})
     fig, axes = plt.subplots(2, 3, figsize=(12, 7), layout="constrained")
     for panneaux, r in zip(axes, essais):
         c, m, o = r["carte"], r["mesures"], r["objets"]
@@ -21,6 +21,10 @@ if __name__ == "__main__":
             traces.append(ax.scatter(m.x_m, m.y_m, c=m[col]-origine, s=2))
         for ax, trace, titre in zip(panneaux, traces, ["Anomalie simulée", "Module atomique − réf.", "Bz NV − réf."]):
             ax.scatter(o.loc[o.mine, "x"], o.loc[o.mine, "y"], c="red", marker="x")
+            debris = o.loc[~o.mine]
+            if len(debris):
+                ax.scatter(debris.x, debris.y, marker="+", c="black", label="Débris")
+                ax.legend(fontsize=7)
             ax.set(title=titre, xlabel="Est (m)", ylabel="Nord (m)", aspect="equal")
             fig.colorbar(trace, ax=ax, label="nT")
     fig.savefig(dossier/"comparaison.png", dpi=150)
