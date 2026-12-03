@@ -13,11 +13,14 @@ GAMMA_HZ_NT = 3.5
 CHARGE_E_C = 1.602176634e-19
 PHOTOCOURANT_A = 5.05e-6
 CONTRASTE = 0.01
+TAU_DEFAUT_MS = 4.0
+BRUIT_ROSE_FMIN_HZ = 0.01
+BRUIT_ROSE_DEFAUT_PT = 1.0
 
 
 @dataclass(frozen=True)
 class Reglages:
-    tau_s: float = 0.001
+    tau_s: float = TAU_DEFAUT_MS / 1000
     reference_nt: float = 50_000.0
     demi_largeur_hz: float = 10.0
     kp_hz_rad: float = 3.0
@@ -25,6 +28,7 @@ class Reglages:
     limite_hz: float = 100.0
     grenaille: bool = True
     graine: int = 0
+    bruit_rose_pt: float = BRUIT_ROSE_DEFAUT_PT  # Densité d'amplitude à 1 Hz, en pT/√Hz.
 
     def __post_init__(self):
         positifs = (self.tau_s, self.reference_nt, self.demi_largeur_hz, self.limite_hz)
@@ -34,6 +38,10 @@ class Reglages:
             raise ValueError("Les gains PI doivent être finis et positifs ou nuls")
         if self.limite_hz >= GAMMA_HZ_NT * self.reference_nt:
             raise ValueError("La limite de correction doit conserver une RF strictement positive")
+        if not math.isfinite(self.bruit_rose_pt) or self.bruit_rose_pt < 0:
+            raise ValueError("Le niveau de bruit rose doit être fini et positif ou nul")
+        if self.bruit_rose_pt and self.tau_s * BRUIT_ROSE_FMIN_HZ >= 0.5:
+            raise ValueError("Le pas temporel doit permettre d'échantillonner le bruit à 0,01 Hz")
 
 
 def _reponse_atomique(etat, relaxation, desaccord_hz, duree):
@@ -48,7 +56,59 @@ def _reponse_atomique(etat, relaxation, desaccord_hz, duree):
     return equilibre + ecart * decroissance, equilibre + ecart * moyenne_exp
 
 
-def simuler(normes_nt, reglages=Reglages()):
+def _fft_inverse(spectre):
+    """Transformée inverse non normalisée pour une taille puissance de deux."""
+    taille = len(spectre)
+    if taille == 1:
+        return spectre
+    pairs = _fft_inverse(spectre[::2])
+    impairs = _fft_inverse(spectre[1::2])
+    rotations = [
+        valeur * cmath.exp(1j * math.tau * k / taille)
+        for k, valeur in enumerate(impairs)
+    ]
+    return [a + b for a, b in zip(pairs, rotations)] + [a - b for a, b in zip(pairs, rotations)]
+
+
+def _bruit_rose(nombre, reglages, temps_s):
+    """Synthétise un bruit de champ en nT et l'évalue aux instants d'acquisition."""
+    pas = reglages.tau_s
+    indices = range(nombre)
+    if temps_s is not None:
+        temps = list(map(float, temps_s))
+        if (len(temps) != nombre or not all(map(math.isfinite, temps))
+                or any(b <= a for a, b in zip(temps, temps[1:]))):
+            raise ValueError("Le bruit rose requiert un t_s fini et strictement croissant par mesure")
+        indices = [(t - temps[0]) / pas for t in temps]
+
+    # Aligner un bin sur la coupure, même si l'acquisition dure moins de 100 s.
+    premier_bin = math.ceil((indices[-1] + 1) * pas * BRUIT_ROSE_FMIN_HZ)
+    duree = premier_bin / BRUIT_ROSE_FMIN_HZ
+    points = math.ceil(duree / pas)
+    taille = 1 << max(2, (points - 1).bit_length())
+    dernier_bin_exclu = min(taille // 2, math.ceil(duree / (2 * pas)))
+    echelle = taille * pas / duree
+    amplitude = reglages.bruit_rose_pt * 1e-3
+    rng = Random(f"bruit rose:{reglages.graine}")
+    spectre = [0j] * taille
+    # Pour une paire ±f, S(f)*df = amplitude²/k, avec f = k*df.
+    # Les deux composantes gaussiennes ont chacune le quart de cette variance.
+    for k in range(premier_bin, dernier_bin_exclu):
+        sigma = amplitude / (2 * math.sqrt(k))
+        spectre[k] = complex(rng.gauss(0, sigma), rng.gauss(0, sigma))
+        spectre[-k] = spectre[k].conjugate()
+    bruit = _fft_inverse(spectre)
+    valeurs = []
+    for indice in indices:
+        indice *= echelle
+        gauche = math.floor(indice)
+        fraction = indice - gauche
+        droite = min(gauche + 1, taille - 1)
+        valeurs.append(bruit[gauche].real * (1 - fraction) + bruit[droite].real * fraction)
+    return valeurs
+
+
+def simuler(normes_nt, reglages=Reglages(), *, temps_s=None):
     """Mesure une séquence de normes dans son ordre d'acquisition."""
     r = reglages
     rng = Random(r.graine)
@@ -83,6 +143,8 @@ def simuler(normes_nt, reglages=Reglages()):
         correction = max(-r.limite_hz, min(r.limite_hz, candidate))
     if not mesures:
         raise ValueError("La carte doit contenir au moins un pixel")
+    if r.bruit_rose_pt:
+        mesures = [b + bruit for b, bruit in zip(mesures, _bruit_rose(len(mesures), r, temps_s))]
     return mesures
 
 
@@ -122,7 +184,11 @@ def simuler_csv(entree, sortie, reglages=Reglages()):
         raise ValueError("Chaque ligne doit avoir le même nombre de colonnes que l'en-tête")
     indice = colonnes.index("B_nT")
     ordre = _ordre_acquisition(colonnes, pixels)
-    mesures = simuler((pixels[i][indice] for i in ordre), reglages)
+    temps = None
+    if reglages.bruit_rose_pt and "t_s" in colonnes:
+        indice_t = colonnes.index("t_s")
+        temps = (pixels[i][indice_t] for i in ordre)
+    mesures = simuler((pixels[i][indice] for i in ordre), reglages, temps_s=temps)
     for i, mesure in zip(ordre, mesures):
         pixels[i][indice] = mesure
     with sortie.open("w", newline="", encoding="utf-8") as fichier:
@@ -132,7 +198,8 @@ def simuler_csv(entree, sortie, reglages=Reglages()):
 
 
 def ajouter_options_capteur(parser):
-    parser.add_argument("--tau-ms", type=float, default=1.0, help="Intégration par pixel (défaut : 1 ms)")
+    parser.add_argument("--tau-ms", type=float, default=TAU_DEFAUT_MS,
+                        help=f"Intégration par pixel (défaut : {TAU_DEFAUT_MS:g} ms)")
     parser.add_argument("--reference-nt", type=float, default=50_000.0)
     parser.add_argument("--demi-largeur-hz", type=float, default=10.0)
     parser.add_argument("--kp", type=float, default=3.0, help="Gain proportionnel en Hz/rad")
@@ -140,12 +207,12 @@ def ajouter_options_capteur(parser):
     parser.add_argument("--limite-hz", type=float, default=100.0, help="Correction RF maximale")
 
 
-def reglages_cli(args, *, grenaille=True, graine=0):
+def reglages_cli(args, *, grenaille=True, graine=0, bruit_rose_pt=BRUIT_ROSE_DEFAUT_PT):
     return Reglages(
         tau_s=args.tau_ms / 1000, reference_nt=args.reference_nt,
         demi_largeur_hz=args.demi_largeur_hz, kp_hz_rad=args.kp,
         ki_hz_rad_s=args.ki, limite_hz=args.limite_hz, grenaille=grenaille,
-        graine=graine,
+        graine=graine, bruit_rose_pt=bruit_rose_pt,
     )
 
 
@@ -155,10 +222,16 @@ def main():
     parser.add_argument("--sortie", required=True, help="Carte CSV mesurée")
     ajouter_options_capteur(parser)
     parser.add_argument("--sans-grenaille", action="store_true")
+    parser.add_argument("--sans-bruit", action="store_true", help="Désactive la grenaille et le bruit rose")
     parser.add_argument("--graine", type=int, default=0)
+    parser.add_argument("--bruit-rose-pt", type=float, default=BRUIT_ROSE_DEFAUT_PT,
+                        help="Bruit 1/f en pT/√Hz à 1 Hz (défaut : 1, 0 pour désactiver)")
     args = parser.parse_args()
     try:
-        reglages = reglages_cli(args, grenaille=not args.sans_grenaille, graine=args.graine)
+        reglages = reglages_cli(
+            args, grenaille=not (args.sans_grenaille or args.sans_bruit), graine=args.graine,
+            bruit_rose_pt=0.0 if args.sans_bruit else args.bruit_rose_pt,
+        )
         simuler_csv(args.entree, args.sortie, reglages)
     except (OSError, ValueError, csv.Error) as erreur:
         parser.error(str(erreur))
