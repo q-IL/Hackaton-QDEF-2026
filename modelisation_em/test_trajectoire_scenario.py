@@ -34,7 +34,7 @@ def test_serpentin_eo_et_debord():
 
 def test_scenario_une_mine_pic_au_sud():
     # Une seule mine, sans rémanent : le pic doit être un peu au sud de la mine (inclinaison).
-    serie, terrain, p = generer_scenario(zone=[0, 4, 0, 8], n_mines=1, types_mines=["M19"],
+    serie, terrain, p = generer_scenario(zone=[0, 4, 0, 8], n_mines=1, types_mines=["M19_test"],
                                          facteur_Q=0.0, seed=2, h=1.0, espacement=0.1)
     m = terrain.iloc[0]
     pres = serie[np.abs(serie["x"] - m.x) < 0.05]
@@ -51,10 +51,14 @@ def test_scenario_reproductible_et_sauvegarde(tmp_path):
     chemins = sauvegarder(s1, t1, _, dossier=tmp_path, nom="test", avec_carte=True, pas_carte=0.5)
     assert len(chemins) == 6 and all(os.path.exists(c) for c in chemins)
     mesures = pd.read_csv(chemins[0])                  # ce que voit l'équipe détection : aucune vérité
-    assert list(mesures.columns) == ["t", "x_mes", "y_mes", "z_mes", "cap", "ligne",
-                                     "Bx", "By", "Bz", "B_total", "dB_total"]
+    assert list(mesures.columns) == ["t", "x_mes", "y_mes", "z_mes", "cap", "ligne", "demi_tour",
+                                     "Bx", "By", "Bz", "B_total", "dB_total",
+                                     "roulis_deg", "tangage_deg", "lacet_deg",
+                                     "Bx_corps", "By_corps", "Bz_corps"]
     verite_serie = pd.read_csv(chemins[1])             # la vérité le long du vol, à part
-    assert list(verite_serie.columns) == ["t", "x", "y", "z", "dB_mines", "sol_nT", "externe_nT"]
+    assert list(verite_serie.columns) == ["t", "x", "y", "z", "dB_mines", "sol_nT", "externe_nT",
+                                          "roulis_vrai_deg", "tangage_vrai_deg", "lacet_vrai_deg",
+                                          "Bx_vrai", "By_vrai", "Bz_vrai"]
     with open(chemins[3], encoding="utf-8") as f:
         assert json.load(f)["seed"] == 5
 
@@ -65,3 +69,21 @@ def test_parametre_inconnu_refuse():
     except ValueError:
         return
     raise AssertionError("un paramètre mal orthographié doit être refusé")
+
+
+def test_demi_tours_enregistres_continus():
+    from trajectoire import serpentin
+    for direction in ("NS", "EO"):
+        tr = serpentin(zone=(0, 4, 0, 4), espacement=1.0, direction=direction, mesure_demi_tours=True)
+        tr = tr.sort_values("t")
+        # Pas de saut : ni en temps, ni en position
+        assert np.diff(tr["t"]).max() < 1.5 / 250
+        assert np.hypot(np.diff(tr["x"]), np.diff(tr["y"])).max() < 0.01
+        virages = tr[tr["demi_tour"]]
+        assert (virages["ligne"] >= 10_000).all()
+        assert virages["ligne"].nunique() == 4                     # 5 lignes → 4 demi-tours
+        for _, v in virages.groupby("ligne"):                      # le cap balaie ~180°
+            cap = np.unwrap(np.radians(v["cap"]))
+            assert abs(abs(np.degrees(cap[-1] - cap[0])) - 180) < 1
+    # Sans l'option : comme avant
+    assert not serpentin(zone=(0, 4, 0, 4))["demi_tour"].any()

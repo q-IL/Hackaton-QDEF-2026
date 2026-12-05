@@ -55,4 +55,5 @@ def test_correction_station_de_base_dans_un_scenario():
     corrige = s["dB_total"] - np.interp(s["t"], t_base, dB_base)
     residu = corrige - s["dB_mines"]
     assert residu.abs().max() < 0.1                     # quelques centièmes de nT au plus
-    assert np.allclose(s["dB_total"], s["dB_mines"] + s["sol_nT"] + s["externe_nT"])
+    # Égalité au second ordre près (dB_total = norme exacte du vecteur, écart ~ pT)
+    assert np.allclose(s["dB_total"], s["dB_mines"] + s["sol_nT"] + s["externe_nT"], rtol=0, atol=0.01)

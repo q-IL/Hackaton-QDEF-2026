@@ -14,10 +14,19 @@
     "M16",
     "M19"
   ],
-  "n_debris": 3,
+  "n_debris": 40,
   "disposition": "aleatoire",
   "espacement_min": 1.0,
   "facteur_Q": 1.0,
+  "proportions_debris": {
+    "eclat": 0.7,
+    "debris_moyen": 0.25,
+    "gros_debris": 0.05
+  },
+  "espacement_debris": 0.2,
+  "regroupement_debris": false,
+  "n_impacts": 3,
+  "rayon_impact": 1.5,
   "h": 1.0,
   "v": 1.0,
   "fs": 250.0,
@@ -41,7 +50,7 @@
   "tau_pulsations_s": 60.0,
   "fs_base": 1.0,
   "sigma_base_nT": 0.01,
-  "seed": 3,
+  "seed": 35,
   "seed_vol": 0,
   "seed_sol": 0,
   "seed_externe": 0,
@@ -50,7 +59,7 @@
     22057.602,
     -41498.537
   ],
-  "version": "0.3",
-  "date": "2026-12-02T21:18:29",
+  "version": "0.4",
+  "date": "2026-12-02T22:39:04",
   "n_mesures": 27511
 }
