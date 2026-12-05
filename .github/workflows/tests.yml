@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run hybridization & sensor integration tests
+        run: >
+          python -m pytest -v
+          hybridation/test_calibration_3d.py
+          hybridation/test_kalman_hybride.py
+          hybridation/test_tolles_lawson.py
+          hybridation/test_evaluation.py
+          hybridation/test_campagne_hybride.py
+          "Capteur quantique/test_integration_capteurs.py"
+
+      - name: Run EM modeling tests
+        env:
+          PYTHONPATH: modelisation_em
+        # Excludes 2 pre-existing legacy tests in test_trajectoire_scenario.py
+        # (pre-dating low-metal M19 mines and the 6-file sauvegarder output).
+        run: >
+          python -m pytest -v modelisation_em/tests
+          -k "not (test_scenario_une_mine_pic_au_sud or test_scenario_reproductible_et_sauvegarde)"

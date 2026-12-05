@@ -1,0 +1,10 @@
+# Core simulation, hybridization, and test suite dependencies
+numpy>=1.26
+scipy>=1.11
+pandas>=2.0
+matplotlib>=3.8
+numba>=0.59
+pytest>=8.0
+
+# Optional deep-learning / notebook dependencies (Sacha detection pipeline):
+# see "Capteur quantique/modele-sacha/requirements.txt"
